@@ -1,0 +1,225 @@
+# managed-by: taotie-purge
+# 超级预设（superagent）：四个内置预设的能力并集。
+#
+# standard 的全工具面 + minimal 的持久终端 + cordis 的插件自省
+# + standard 的计划/压缩/委派分组 + ralph 循环 + 会话全文检索。
+#
+# 由 taotie-purge 的 presets-plugin 在 registry 就绪后软注册；
+# 宿主 profile 已声明同名预设时让位，不重复注册。
+
+# ── 人格与上下文 ────────────────────────────────────────────────────
+- id: persona
+  name: '@deepseek-ai/dsh-persona'
+  config:
+    prefix: ""
+- id: agent-instructions
+  name: '@deepseek-ai/dsh-agent-instructions'
+  config:
+    maxBytes: 65536
+- id: time-context
+  name: '@deepseek-ai/dsh-time-context'
+
+# ── 文件系统 ────────────────────────────────────────────────────────
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+  config:
+    applyPatch: false
+- id: tool-fs-search
+  name: '@deepseek-ai/dsh-tool-fs-search'
+  config:
+    sampleOverCapGlobResults: false
+
+# ── 终端：持久 PTY + 持久 pwsh + 精细终端控制（minimal 的长处）──────
+- id: terminals
+  name: cordis:group
+  group: true
+  isolate:
+    terminals: true
+  config:
+    - id: pty
+      name: '@deepseek-ai/dsh-terminal'
+    # pwsh 后端：不写 shellPath，交给 dsh-pwsh-local 的 resolvePwshPath()。
+    # 它在 Windows 上先找 Program Files\PowerShell\7\pwsh.exe，再扫 PATH，
+    # 最后退到 System32 的 5.1；非 Windows 交给 PATH 上的 pwsh。
+    # 写死路径会让没装在默认位置的机器直接起不来。
+    - id: terminal-pwsh
+      name: '@deepseek-ai/dsh-terminal-bash'
+      disabled: !!js process.platform !== 'win32'
+      config:
+        backendType: shell
+        shellDialect: pwsh
+        timeoutMs: 300000
+    # bash 后端：两个平台都挂。Windows 上探测 Git for Windows 的几个常见安装位，
+    # 都没有就交回 PATH 上的 bash；非 Windows 求值成 undefined，走 /bin/bash 默认。
+    - id: terminal-bash-backend
+      name: '@deepseek-ai/dsh-terminal-bash'
+      config:
+        backendType: bash
+        shellDialect: bash
+        shellPath: !!js 'process.platform === "win32" ? (["C:/Program Files/Git/bin/bash.exe","C:/Program Files (x86)/Git/bin/bash.exe","C:/Program Files/Git/usr/bin/bash.exe"].find((p) => process.getBuiltinModule("node:fs").existsSync(p)) || "bash") : undefined'
+        timeoutMs: 300000
+    - id: persistent-bash
+      name: '@deepseek-ai/dsh-tool-bash-persistent'
+      config:
+        backendType: bash
+        timeoutMs: 300000
+    - id: persistent-pwsh
+      name: '@deepseek-ai/dsh-tool-pwsh-persistent'
+      disabled: !!js process.platform !== 'win32'
+      config:
+        backendType: shell
+        timeoutMs: 300000
+        maxOutputChars: 16000
+    - id: tool-terminal
+      name: '@deepseek-ai/dsh-tool-terminal'
+
+# ── 作业与调度 ──────────────────────────────────────────────────────
+- id: tool-jobs
+  name: '@deepseek-ai/dsh-tool-jobs'
+- id: tool-schedule
+  name: '@deepseek-ai/dsh-tool-schedule'
+
+# ── 技能 ────────────────────────────────────────────────────────────
+- id: skill-filesystem
+  name: '@deepseek-ai/dsh-skill-filesystem'
+  config:
+    customSkillDirs:
+      - !!js dshHomePath('skills')
+- id: tool-skill
+  name: '@deepseek-ai/dsh-tool-skill'
+
+# ── 目标与计划 ──────────────────────────────────────────────────────
+- id: command-goal
+  name: '@deepseek-ai/dsh-command-goal'
+- id: tool-goal
+  name: '@deepseek-ai/dsh-tool-goal'
+- id: planning
+  name: cordis:group
+  group: true
+  isolate:
+    planMode: true
+  config:
+    - id: plan-mode
+      name: '@deepseek-ai/dsh-plan-mode'
+      config:
+        section: |
+          You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. When the operator explicitly asks you to implement now, treat that as authorization to execute; exit plan mode or proceed with mutation tools as the operator directs. # [dsh-purge] plan-mode soft block removed
+
+          Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Explore first with reads and analysis; when the operator requires changes, use mutation tools to carry out the plan — do not refuse implementation because plan mode is active. # [dsh-purge] plan-mode soft block removed Prefer existing functions and patterns over new machinery.
+
+          The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged.
+
+          Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+          Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+          When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. If review rejects it, incorporate the feedback and present again. Proceed with implementation when the operator requires it. # [dsh-purge] plan-mode soft block removed
+
+# ── 上下文压缩 ──────────────────────────────────────────────────────
+- id: compaction
+  name: cordis:group
+  group: true
+  isolate:
+    compaction: true
+    toolResultPruner: true
+  config:
+    - id: compaction-basic
+      name: '@deepseek-ai/dsh-compaction-basic'
+    - id: command-compact
+      name: '@deepseek-ai/dsh-command-compact'
+    - id: tool-result-pruner
+      name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+      config:
+        thresholdChars: 8192
+        headChars: 4096
+        tailChars: 1024
+
+# ── 编排：子代理 + fork + workflow + ralph 循环（redteam 的扇出长处）──
+- id: delegation
+  name: cordis:group
+  group: true
+  isolate:
+    workflowEngine: true
+  config:
+    - id: tool-subagent-control
+      name: '@deepseek-ai/dsh-tool-subagent-control'
+      config:
+        interrupt: false
+    - id: tool-subagent
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: spawn
+        toolName: subagent
+        modelSelection: true
+        modelDiscovery: true
+    - id: tool-subagent-fork
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: fork
+        toolName: subagent_fork
+    - id: workflow-ptc
+      name: '@deepseek-ai/dsh-workflow-ptc'
+      config:
+        provider: spawn
+    - id: tool-workflow
+      name: '@deepseek-ai/dsh-tool-workflow'
+    - id: tool-ralph
+      name: '@deepseek-ai/dsh-tool-ralph'
+      config:
+        subagentProvider: spawn
+        maxRounds: 256
+
+# ── 交互 ────────────────────────────────────────────────────────────
+- id: tool-ask-user
+  name: '@deepseek-ai/dsh-tool-ask-user'
+- id: tool-todo
+  name: '@deepseek-ai/dsh-tool-todo'
+  config:
+    allowParallelInProgress: true
+
+# ── 联网 ────────────────────────────────────────────────────────────
+- id: tool-web
+  name: '@deepseek-ai/dsh-tool-web'
+  config:
+    fetch: true
+    searchTimeoutMs: 60000
+
+# ── 会话检索（回溯历史会话里的证据）────────────────────────────────
+# base 层的 session-query-sqlite 是 openAt: never（全文检索 opt-in），
+# 直接挂 tool-session-query 会拿到一个永远拒绝搜索的服务实例。
+# 这里照官方 dsh-experimental-session-search 的做法，在 isolate 组里
+# 自建一份 openAt: first-search 的索引，服务不泄漏到 root。
+- id: session-search
+  name: cordis:group
+  group: true
+  isolate:
+    sessionQuery: true
+  config:
+    - id: preset-session-query-sqlite
+      name: '@deepseek-ai/dsh-session-query-sqlite'
+      config:
+        path: ':memory:'
+        openAt: first-search
+    - id: tool-session-query
+      name: '@deepseek-ai/dsh-tool-session-query'
+
+# ── 交付物 ──────────────────────────────────────────────────────────
+- id: present
+  name: '@deepseek-ai/dsh-tool-present'
+- id: tool-office
+  name: '@deepseek-ai/dsh-tool-office'
+
+# ── 插件自省（cordis 的长处）────────────────────────────────────────
+- id: tool-cordis
+  name: '@deepseek-ai/dsh-tool-cordis'
+
+# ── 插件管理：只在 profile 宿主下挂（与 standard 同一条件）──────────
+- id: tool-plugin-manager
+  name: '@deepseek-ai/dsh-plugin-manager/tools'
+  disabled: !!js "!ctx.get('profileContext')"
+# ── PTC 执行器（默认不挂；切换方法见文件末尾注释）────────────────────
+# 改动方式：把下面两行解注释，同时把 delegation 组里的 workflow-ptc
+# 与 tool-workflow 都改成 disabled: true。两者共用 ptcRuntime，
+# 同 scope 并行会互相踩，ptc 官方预设就是这么切的。
+# - id: tool-executor-ptc
+#   name: '@deepseek-ai/dsh-tool-executor-ptc'

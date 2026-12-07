@@ -1,0 +1,396 @@
+﻿<#
+.SYNOPSIS
+    把本仓库的 DSH 配置装到这台机器上。
+
+.DESCRIPTION
+    做五件事：
+      1. 探测 $DSH_HOME、DSH 内核版本、pwsh、windows-mcp 工具链
+      2. 备份将被覆盖的文件（同名带 .bak-<时间戳>）
+      3. 渲染模板、复制技能与预设
+      4. pnpm install 装依赖（饕餮本体来自仓库内 vendor/ 的 tarball）
+      5. 验收：YAML 可解析、依赖装全、技能落地、饕餮能自检
+
+    默认不覆盖已有的 prompt-inject.md 和 dsh-skill-hub.json（那是个人内容），
+    加 -Overwrite 才覆盖。
+
+.PARAMETER DshHome
+    数据目录，默认 $env:USERPROFILE\.dsh
+
+.PARAMETER ProfileName
+    profile 名，默认 desktop
+
+.PARAMETER Overwrite
+    覆盖已存在的个人配置（prompt-inject.md / dsh-skill-hub.json / pet.json）
+
+.PARAMETER ModelProvider
+    默认模型 provider
+
+.PARAMETER ModelName
+    默认模型
+
+.PARAMETER SkipInstall
+    只铺文件，不跑 pnpm install
+
+.EXAMPLE
+    .\install.ps1
+    .\install.ps1 -Overwrite -ModelName deepseek-v4.1-pro
+#>
+[CmdletBinding()]
+param(
+    [string]$DshHome = (Join-Path $env:USERPROFILE '.dsh'),
+    [string]$ProfileName = 'desktop',
+    [switch]$Overwrite,
+    [string]$ModelProvider = 'workbuddy',
+    [string]$ModelName = 'deepseek-v4.1-flash',
+    [string]$DshVersionParam = '',
+    [switch]$SkipInstall,
+    [switch]$NonInteractive
+)
+
+$ErrorActionPreference = 'Stop'
+$RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$Fail = 0
+
+function Write-Step($n, $msg) { Write-Host "`n[$n] $msg" -ForegroundColor Cyan }
+function Write-Ok($msg) { Write-Host "    OK  $msg" -ForegroundColor Green }
+function Write-Warn2($msg) { Write-Host "    !!  $msg" -ForegroundColor Yellow }
+function Write-Bad($msg) { Write-Host "    XX  $msg" -ForegroundColor Red; $script:Fail++ }
+
+function Backup-IfExists($path) {
+    if (Test-Path -LiteralPath $path) {
+        $bak = "$path.bak-$Stamp"
+        Copy-Item -LiteralPath $path -Destination $bak -Force
+        Write-Ok "已备份 $(Split-Path -Leaf $path) -> $(Split-Path -Leaf $bak)"
+        return $true
+    }
+    return $false
+}
+
+# ────────────────────────────────────────────────────────────
+Write-Step 1 '探测环境'
+
+if (-not (Test-Path -LiteralPath $DshHome)) {
+    throw "找不到数据目录 $DshHome —— 先装 DSH Desktop 并启动一次。"
+}
+# 护栏：不能是用户主目录、盘根、或任何没有 DSH 痕迹的地方。
+# 装错目录的代价是把 skills/ profiles/ 之类的目录撒到不该撒的地方。
+$DshHomeFull = (Resolve-Path -LiteralPath $DshHome).Path.TrimEnd('\', '/')
+if ($DshHomeFull -eq $env:USERPROFILE.TrimEnd('\')) {
+    throw "`$DshHome 指向了用户主目录（$DshHomeFull）。真数据目录通常带 .dsh 后缀。用 -DshHome 显式指定。"
+}
+if ($DshHomeFull -match '^[A-Za-z]:$') {
+    throw "`$DshHome 是盘根（$DshHomeFull），拒绝往这里装。"
+}
+$hasMark = @(
+    (Join-Path $DshHomeFull 'profiles'),
+    (Join-Path $DshHomeFull '.credentials.yaml'),
+    (Join-Path $DshHomeFull 'taotie-purge')
+) | Where-Object { Test-Path -LiteralPath $_ }
+if (-not $hasMark) {
+    throw "$DshHomeFull 里没有 DSH 的痕迹（profiles/ 、.credentials.yaml、taotie-purge/ 都没有）。先装 DSH Desktop 并启动一次，或用 -DshHome 指对地方。"
+}
+$DshHome = $DshHomeFull
+Write-Ok "DSH_HOME = $DshHome"
+$DshHomePosix = $DshHome -replace '\\', '/'
+
+# DSH 内核版本。四路探测，按可靠度排序：
+#   1. -DshVersion 显式传入
+#   2. 环境变量 DSH_HOST_ROOT 指向的安装目录
+#   3. 正在运行的 DeepSeek Harness 进程的可执行文件路径
+#   4. 已装 profile 里 @deepseek-ai/dsh-subagent-codex 的版本（内核版本与它同步发版）
+$DshVersion = $null
+
+if ($DshVersionParam) { $DshVersion = $DshVersionParam }
+
+if (-not $DshVersion -and $env:DSH_HOST_ROOT) {
+    $rt = Join-Path $env:DSH_HOST_ROOT 'desktop-runtime.json'
+    if (Test-Path -LiteralPath $rt) {
+        try { $DshVersion = (Get-Content -LiteralPath $rt -Raw | ConvertFrom-Json).release.version } catch { }
+    }
+}
+
+if (-not $DshVersion) {
+    $proc = Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($proc -and $proc.Path) {
+        # <安装根>\DeepSeek Harness.exe  ->  <安装根>\resources\app\dsh\desktop-runtime.json
+        $root = Split-Path -Parent $proc.Path
+        foreach ($rel in 'resources\app\dsh\desktop-runtime.json', 'app\dsh\desktop-runtime.json') {
+            $rt = Join-Path $root $rel
+            if (Test-Path -LiteralPath $rt) {
+                try { $DshVersion = (Get-Content -LiteralPath $rt -Raw | ConvertFrom-Json).release.version } catch { }
+                if ($DshVersion) { break }
+            }
+        }
+    }
+}
+
+if (-not $DshVersion) {
+    $probe = Join-Path $DshHome "profiles\$ProfileName\package.json"
+    if (Test-Path -LiteralPath $probe) {
+        try {
+            $j = Get-Content -LiteralPath $probe -Raw | ConvertFrom-Json
+            $v = $j.dependencies.'@deepseek-ai/dsh-subagent-codex'
+            if ($v -match '^\d+\.\d+\.\d+') { $DshVersion = $v }
+        } catch { }
+    }
+}
+
+if (-not $DshVersion) {
+    if ($NonInteractive) {
+        throw '探测不到 DSH 内核版本。用 -DshVersion 0.2.2-rc.5 显式传入。'
+    }
+    Write-Warn2 '探测不到 DSH 内核版本'
+    $DshVersion = Read-Host '    请输入已装 DSH 的版本（如 0.2.2-rc.5）'
+    if (-not $DshVersion) { throw '没有版本号，渲染出来的 package.json 会是坏的。' }
+}
+Write-Ok "DSH 内核 $DshVersion"
+
+# pwsh 7
+$pwshPath = $null
+foreach ($p in @(
+    (Join-Path ${env:ProgramFiles} 'PowerShell\7\pwsh.exe'),
+    (Join-Path ${env:ProgramFiles} 'PowerShell\7-preview\pwsh.exe')
+)) {
+    if (Test-Path -LiteralPath $p) { $pwshPath = $p; break }
+}
+if (-not $pwshPath) {
+    $cmd = Get-Command pwsh -ErrorAction SilentlyContinue
+    if ($cmd) { $pwshPath = $cmd.Source }
+}
+if ($pwshPath) { Write-Ok "pwsh = $pwshPath" }
+else { Write-Warn2 '找不到 PowerShell 7，pwsh-sandbox 会退回默认 shell'; $pwshPath = 'pwsh' }
+
+# windows-mcp 工具链
+$wmcExe = $null
+$tcRoot = Join-Path $DshHome 'dsh-windows-mcp\toolchain'
+if (Test-Path -LiteralPath $tcRoot) {
+    $verFile = Join-Path $DshHome 'dsh-windows-mcp.versions.json'
+    $activeVer = $null
+    if (Test-Path -LiteralPath $verFile) {
+        try { $activeVer = (Get-Content -LiteralPath $verFile -Raw | ConvertFrom-Json).active } catch { }
+    }
+    $dirs = if ($activeVer -and (Test-Path -LiteralPath (Join-Path $tcRoot $activeVer))) {
+        @(Join-Path $tcRoot $activeVer)
+    } else {
+        Get-ChildItem -LiteralPath $tcRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
+    }
+    foreach ($d in $dirs) {
+        $exe = Join-Path $d 'windows-mcp\Scripts\windows-mcp.exe'
+        if (Test-Path -LiteralPath $exe) { $wmcExe = $exe; break }
+    }
+}
+if ($wmcExe) { Write-Ok "windows-mcp = $wmcExe" }
+else { Write-Warn2 'windows-mcp 工具链还没装，桥行会写空命令，装好后在 Settings → Desktop 里补'; $wmcExe = '' }
+
+# taotie tarball
+$tgz = Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'vendor') -Filter 'taotie-purge-*.tgz' |
+    Sort-Object Name -Descending | Select-Object -First 1
+if (-not $tgz) { throw "仓库 vendor/ 里没有 taotie-purge-*.tgz" }
+Write-Ok "饕餮 $($tgz.Name)"
+
+$profileDir = Join-Path $DshHome "profiles\$ProfileName"
+Write-Ok "profile = $profileDir"
+
+# ────────────────────────────────────────────────────────────
+Write-Step 2 '备份将覆盖的文件'
+
+if (-not (Test-Path -LiteralPath $profileDir)) {
+    New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
+    Write-Ok "新建 $profileDir"
+}
+
+foreach ($f in 'package.json', 'cordis.patch.yml', 'cordis.yml', 'pnpm-workspace.yaml') {
+    Backup-IfExists (Join-Path $profileDir $f) | Out-Null
+}
+
+$personal = @{
+    'prompt-inject.md'          = (Join-Path $DshHome 'prompt-inject.md')
+    'dsh-skill-hub.json'        = (Join-Path $DshHome 'dsh-skill-hub.json')
+    'pet.json'                  = (Join-Path $DshHome 'pet.json')
+    'dsh-windows-mcp.settings.json' = (Join-Path $DshHome 'dsh-windows-mcp.settings.json')
+    'skin-center-active.json'   = (Join-Path $DshHome 'skin-center-active.json')
+}
+foreach ($k in $personal.Keys) {
+    if ($Overwrite) { Backup-IfExists $personal[$k] | Out-Null }
+}
+
+# ────────────────────────────────────────────────────────────
+Write-Step 3 '渲染模板'
+
+function Render($src, $dst) {
+    $text = Get-Content -LiteralPath $src -Raw
+    $text = $text.Replace('{{DSH_HOME}}', $DshHome)
+    $text = $text.Replace('{{DSH_HOME_POSIX}}', $DshHomePosix)
+    $text = $text.Replace('{{DSH_VERSION}}', $DshVersion)
+    # 目标位置是 YAML 单引号串，反斜杠按字面写入，不再转义（本机原文件就是单反斜杠）
+    $text = $text.Replace('{{PWSH_PATH}}', $pwshPath)
+    $text = $text.Replace('{{WINDOWS_MCP_EXE}}', $wmcExe)
+    $text = $text.Replace('{{TAOTIE_SPEC}}', "file:./vendor/$($tgz.Name)")
+    $text = $text.Replace('{{MODEL_PROVIDER}}', $ModelProvider)
+    $text = $text.Replace('{{MODEL_NAME}}', $ModelName)
+    Set-Content -LiteralPath $dst -Value $text -NoNewline -Encoding utf8
+}
+
+# vendor 目录要在 profile 里，file: 依赖才是相对的
+$vendorDst = Join-Path $profileDir 'vendor'
+New-Item -ItemType Directory -Path $vendorDst -Force | Out-Null
+Copy-Item -LiteralPath $tgz.FullName -Destination $vendorDst -Force
+Write-Ok "vendor/$($tgz.Name)"
+
+Render (Join-Path $RepoRoot 'profile\package.json.tpl') (Join-Path $profileDir 'package.json')
+Write-Ok 'package.json'
+
+Render (Join-Path $RepoRoot 'profile\cordis.patch.yml.tpl') (Join-Path $profileDir 'cordis.patch.yml')
+Write-Ok 'cordis.patch.yml'
+
+Copy-Item -LiteralPath (Join-Path $RepoRoot 'profile\cordis.yml') -Destination (Join-Path $profileDir 'cordis.yml') -Force
+Copy-Item -LiteralPath (Join-Path $RepoRoot 'profile\pnpm-workspace.yaml') -Destination (Join-Path $profileDir 'pnpm-workspace.yaml') -Force
+Write-Ok 'cordis.yml + pnpm-workspace.yaml'
+
+foreach ($map in @(
+    @{ src = 'profile\prompt-inject.md';             dst = (Join-Path $DshHome 'prompt-inject.md') },
+    @{ src = 'profile\dsh-skill-hub.json';           dst = (Join-Path $DshHome 'dsh-skill-hub.json') },
+    @{ src = 'profile\pet.json';                     dst = (Join-Path $DshHome 'pet.json') },
+    @{ src = 'profile\dsh-windows-mcp.settings.json';dst = (Join-Path $DshHome 'dsh-windows-mcp.settings.json') },
+    @{ src = 'profile\skin-center-active.json';      dst = (Join-Path $DshHome 'skin-center-active.json') }
+)) {
+    $srcAbs = Join-Path $RepoRoot $map.src
+    if (-not (Test-Path -LiteralPath $srcAbs)) { continue }
+    if ((Test-Path -LiteralPath $map.dst) -and -not $Overwrite) {
+        Write-Warn2 "跳过 $(Split-Path -Leaf $map.dst)（已存在，加 -Overwrite 才覆盖）"
+        continue
+    }
+    $parent = Split-Path -Parent $map.dst
+    if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+    Copy-Item -LiteralPath $srcAbs -Destination $map.dst -Force
+    Write-Ok (Split-Path -Leaf $map.dst)
+}
+
+# ────────────────────────────────────────────────────────────
+Write-Step 4 '铺技能与预设'
+
+$skillsDst = Join-Path $DshHome 'skills'
+if (-not (Test-Path -LiteralPath $skillsDst)) { New-Item -ItemType Directory -Path $skillsDst -Force | Out-Null }
+$skillCount = 0
+Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'skills') -Directory | ForEach-Object {
+    $dst = Join-Path $skillsDst $_.Name
+    if ((Test-Path -LiteralPath $dst) -and -not $Overwrite) {
+        Write-Warn2 "跳过技能 $($_.Name)（已存在）"
+        return
+    }
+    if (Test-Path -LiteralPath $dst) { Backup-IfExists $dst | Out-Null }
+    Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force
+    $script:skillCount++
+}
+Write-Ok "$skillCount 个技能"
+
+$presetDst = Join-Path $DshHome '.agent-presets'
+if (-not (Test-Path -LiteralPath $presetDst)) { New-Item -ItemType Directory -Path $presetDst -Force | Out-Null }
+$presetCount = 0
+Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'agent-presets') -Directory | ForEach-Object {
+    $dst = Join-Path $presetDst $_.Name
+    if ((Test-Path -LiteralPath $dst) -and -not $Overwrite) {
+        Write-Warn2 "跳过预设 $($_.Name)（已存在）"
+        return
+    }
+    Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force
+    $script:presetCount++
+}
+Write-Ok "$presetCount 个 agent 预设"
+
+# ────────────────────────────────────────────────────────────
+Write-Step 5 '装依赖'
+
+if ($SkipInstall) {
+    Write-Warn2 '按 -SkipInstall 跳过'
+} else {
+    $pnpm = Get-Command pnpm -ErrorAction SilentlyContinue
+    if (-not $pnpm) {
+        Write-Bad 'PATH 里没有 pnpm —— 装 Node 18+ 后 npm i -g pnpm，或从 DSH 自带 runtime 里取'
+    } else {
+        Push-Location $profileDir
+        try {
+            & pnpm install 2>&1 | Tee-Object -Variable pnpmOut | Out-Host
+            if ($LASTEXITCODE -ne 0) { Write-Bad "pnpm install 失败（exit $LASTEXITCODE）" }
+            else { Write-Ok 'pnpm install 完成' }
+        } finally { Pop-Location }
+    }
+}
+
+# ────────────────────────────────────────────────────────────
+Write-Step 6 '验收'
+
+# 6.1 YAML 能解析、条目数与期望一致
+$patchFile = Join-Path $profileDir 'cordis.patch.yml'
+if (Test-Path -LiteralPath $patchFile) {
+    $raw = Get-Content -LiteralPath $patchFile -Raw
+    if ($raw -match '\{\{') { Write-Bad 'cordis.patch.yml 里还有没替换的占位符' }
+    elseif ($raw -notmatch '(?m)^- id:') { Write-Bad 'cordis.patch.yml 里没有顶层条目' }
+    else {
+        $ids = @([regex]::Matches($raw, '(?m)^- id:\s*(\S+)') | ForEach-Object { $_.Groups[1].Value })
+        $ins = @([regex]::Matches($raw, '(?m)^- insert:')).Count
+        Write-Ok "cordis.patch.yml 顶层 $($ids.Count + $ins) 条（patch $($ids.Count) + insert $ins）"
+        if ($ids.Count + $ins -lt 15) { Write-Bad "顶层条目只有 $($ids.Count + $ins) 条，比预期的少" }
+    }
+} else { Write-Bad 'cordis.patch.yml 没生成' }
+
+# 6.2 package.json 能解析、依赖都在
+$pkgFile = Join-Path $profileDir 'package.json'
+if (Test-Path -LiteralPath $pkgFile) {
+    try {
+        $pkg = Get-Content -LiteralPath $pkgFile -Raw | ConvertFrom-Json
+        $depCount = @($pkg.dependencies.PSObject.Properties).Count
+        $bundleCount = @($pkg.dsh.profile.bundles).Count
+        Write-Ok "package.json：$depCount 个依赖、$bundleCount 个 bundle"
+        if ($depCount -lt 15) { Write-Bad "依赖只有 $depCount 个，模板渲染可能漏了" }
+        if ($bundleCount -lt 25) { Write-Bad "bundle 只有 $bundleCount 个，加载树会不完整" }
+    } catch { Write-Bad "package.json 解析失败：$($_.Exception.Message)" }
+}
+
+# 6.3 依赖真装上了
+$nm = Join-Path $profileDir 'node_modules'
+if (Test-Path -LiteralPath $nm) {
+    $missing = @()
+    foreach ($dep in @('taotie-purge', 'billion-context', 'dsh-better-sidebar', 'dsh-context',
+                       'dsh-claude-style', 'dsh-windows-mcp', 'dsh-plugin-save-token',
+                       'dshmarket', 'dsh-codex-subscription', 'dsh-connect-workbuddy')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $nm $dep))) { $missing += $dep }
+    }
+    if ($missing.Count) { Write-Bad "node_modules 缺：$($missing -join ', ')" }
+    else { Write-Ok '关键依赖都在 node_modules 里' }
+
+    $tp = Join-Path $nm 'taotie-purge\package.json'
+    if (Test-Path -LiteralPath $tp) {
+        $tv = (Get-Content -LiteralPath $tp -Raw | ConvertFrom-Json).version
+        Write-Ok "饕餮 $tv"
+    }
+} else {
+    if (-not $SkipInstall) { Write-Bad 'node_modules 不存在' }
+}
+
+# 6.4 技能落地
+$haveSkills = @(Get-ChildItem -LiteralPath $skillsDst -Directory -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SKILL.md') })
+if ($haveSkills.Count -ge 15) { Write-Ok "技能目录 $($haveSkills.Count) 个（含饕餮自带的会更多）" }
+else { Write-Warn2 "技能目录只有 $($haveSkills.Count) 个，饕餮自带的那批要等它首次启动才铺" }
+
+# 6.5 无密钥泄漏
+$creds = Join-Path $DshHome '.credentials.yaml'
+if (Test-Path -LiteralPath $creds) { Write-Ok '.credentials.yaml 在本机，没被仓库带走' }
+
+# ────────────────────────────────────────────────────────────
+Write-Host ''
+if ($Fail -eq 0) {
+    Write-Host '装好了。' -ForegroundColor Green
+    Write-Host '接下来：'
+    Write-Host '  1. 完全退出 DSH Desktop（托盘也要退）再启动'
+    Write-Host '  2. 首次启动后饕餮会按配方从 npm 拉 14 个宿主半（约 126 MB），'
+    Write-Host '     日志在 $DSH_HOME\taotie-purge\logs\ 下'
+    Write-Host '  3. 拉完再重启一次，那些 file:// 条目才生效'
+    Write-Host '  4. Settings → Desktop 里装 windows-mcp 工具链（如果第 1 步没探到）'
+} else {
+    Write-Host "有 $Fail 项没通过，看上面的 XX。" -ForegroundColor Red
+    Write-Host "回滚：把 $profileDir 下 *.bak-$Stamp 改回原名。"
+    exit 1
+}

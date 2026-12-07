@@ -1,0 +1,3 @@
+name: 超级预设
+description: 四预设能力并集：全工具面 + 持久终端（pwsh7 / git bash）+ 插件自省 + 多角色扇出 + 循环求解 + 会话全文检索。
+order: 0

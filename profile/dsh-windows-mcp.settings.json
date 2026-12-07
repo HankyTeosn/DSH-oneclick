@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "bridge": {
+    "toolCallTimeoutMs": 120000,
+    "excludeTools": [
+      "App",
+      "PowerShell",
+      "FileSystem"
+    ],
+    "screenshotScale": 0.75,
+    "screenshotBackend": "auto",
+    "disableFlash": true
+  },
+  "plugin": {
+    "autoCheckUpdates": true,
+    "preferredMirror": "auto",
+    "lazyTools": true,
+    "defaultGrant": false,
+    "welcomeSeen": true
+  }
+}
