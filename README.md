@@ -46,7 +46,18 @@ pwsh -NoProfile -File .\install.ps1
 .\install.ps1 -SkipInstall                     # 只铺文件不装依赖
 ```
 
-脚本做六件事：探测环境 → 备份将被覆盖的文件（`*.bak-<时间戳>`）→ 渲染模板 → 铺技能与预设 → `pnpm install` → 验收六项。验收不过会告诉你哪一项，并以非零码退出。
+脚本做六件事：探测环境 → 备份将被覆盖的文件（`*.bak-<时间戳>`）→ 渲染模板 → 铺技能与预设 → `pnpm install` → 技能降噪 + 验收六项。验收不过会告诉你哪一项，并以非零码退出。
+
+## 技能降噪
+
+101 个技能名里有一批是同一个功能的三个版本（TDD、代码审查、部署、论文写作各成组）。装完默认会把 20 个重复的关掉——**只关模型自动调用，`/技能名` 照样能用，SKILL.md 正文一个字节不改**。
+
+两处落点：
+
+- `profile/dsh-skill-hub.json.tpl` 的 `invocationOverrides`：6 个用户级技能（`~/.dsh/skills` 下），路径带 `{{DSH_HOME_JSON}}` 占位符，装到哪台机器就指到哪。
+- `profile/skill-hide.json`：14 个在 `node_modules` 里的技能（`dsh-skills-pack` 与 `dsh-mattpocock-skills` 两个 provider，skill-hub 管不到），install.ps1 按名单给它们的 frontmatter 补 `disable-model-invocation: true`。
+
+净效果：模型可见技能 88 → 68 个，技能目录从 9358 tokens 降到 7451。想全开回来，删 `dsh-skill-hub.json` 里的 `invocationOverrides` 数组，再从那 14 个 SKILL.md 里删掉 `disable-model-invocation: true` 一行。
 
 ## 装完要重启两次
 
