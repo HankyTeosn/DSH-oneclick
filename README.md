@@ -30,8 +30,8 @@
 ## 装
 
 ```powershell
-git clone https://github.com/HankyTeosn/DSH一键配置.git
-cd DSH一键配置
+git clone https://github.com/HankyTeosn/DSH-oneclick.git
+cd DSH-oneclick
 pwsh -NoProfile -File .\install.ps1
 ```
 
