@@ -222,6 +222,8 @@ function Render($src, $dst) {
     $text = Get-Content -LiteralPath $src -Raw
     $text = $text.Replace('{{DSH_HOME}}', $DshHome)
     $text = $text.Replace('{{DSH_HOME_POSIX}}', $DshHomePosix)
+    # JSON 里的反斜杠必须成对，否则渲染出的文件不是合法 JSON
+    $text = $text.Replace('{{DSH_HOME_JSON}}', $DshHome.Replace('\', '\\'))
     $text = $text.Replace('{{DSH_VERSION}}', $DshVersion)
     # 目标位置是 YAML 单引号串，反斜杠按字面写入，不再转义（本机原文件就是单反斜杠）
     $text = $text.Replace('{{PWSH_PATH}}', $pwshPath)
@@ -250,7 +252,7 @@ Write-Ok 'cordis.yml + pnpm-workspace.yaml'
 
 foreach ($map in @(
     @{ src = 'profile\prompt-inject.md';             dst = (Join-Path $DshHome 'prompt-inject.md') },
-    @{ src = 'profile\dsh-skill-hub.json';           dst = (Join-Path $DshHome 'dsh-skill-hub.json') },
+    @{ src = 'profile\dsh-skill-hub.json.tpl';       dst = (Join-Path $DshHome 'dsh-skill-hub.json'); render = $true },
     @{ src = 'profile\pet.json';                     dst = (Join-Path $DshHome 'pet.json') },
     @{ src = 'profile\dsh-windows-mcp.settings.json';dst = (Join-Path $DshHome 'dsh-windows-mcp.settings.json') },
     @{ src = 'profile\skin-center-active.json';      dst = (Join-Path $DshHome 'skin-center-active.json') }
@@ -263,7 +265,11 @@ foreach ($map in @(
     }
     $parent = Split-Path -Parent $map.dst
     if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-    Copy-Item -LiteralPath $srcAbs -Destination $map.dst -Force
+    if ($map.render) {
+        Render $srcAbs $map.dst
+    } else {
+        Copy-Item -LiteralPath $srcAbs -Destination $map.dst -Force
+    }
     Write-Ok (Split-Path -Leaf $map.dst)
 }
 
@@ -316,6 +322,43 @@ if ($SkipInstall) {
             else { Write-Ok 'pnpm install 完成' }
         } finally { Pop-Location }
     }
+}
+
+# ── 技能降噪：只关模型自动调用，/技能名 仍可用，正文一个字节不动 ──
+# pack 与 matt 两个 provider 的技能在 node_modules 里，skill-hub 管不到，只能改 frontmatter。
+# 名单在 profile/skill-hide.json；这里按名单补 disable-model-invocation: true（幂等）。
+$hideFile = Join-Path $RepoRoot 'profile\skill-hide.json'
+if (Test-Path -LiteralPath $hideFile) {
+    try {
+        $hide = Get-Content -LiteralPath $hideFile -Raw | ConvertFrom-Json
+        $hidden = 0
+        $already = 0
+        foreach ($item in $hide.skills) {
+            $rel = $hide.roots.($item.root)
+            if (-not $rel) { Write-Bad "skill-hide.json 引用了未知 root：$($item.root)"; continue }
+            $f = Join-Path $profileDir (Join-Path $rel (Join-Path $item.dir 'SKILL.md'))
+            if (-not (Test-Path -LiteralPath $f)) { continue }
+            $text = Get-Content -LiteralPath $f -Raw
+            if ($text -match '(?m)^disable-model-invocation:\s*true') { $already++; continue }
+            # 按行处理：找到 frontmatter 里的 description 行，紧跟其后插入（不依赖正则引擎选项）
+            $lines = $text -split "(?<=\n)"
+            $inFront = $false
+            $insertAt = -1
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match '^---\s*$') {
+                    if (-not $inFront) { $inFront = $true; continue }
+                    else { break }
+                }
+                if ($inFront -and $lines[$i] -match '^description:') { $insertAt = $i + 1; break }
+            }
+            if ($insertAt -lt 1) { Write-Warn2 "找不到 $($item.dir) 的 description 行，跳过"; continue }
+            $eol = if ($text -match "`r`n") { "`r`n" } else { "`n" }
+            $lines = @($lines[0..($insertAt - 1)]) + @("disable-model-invocation: true$eol") + @($lines[$insertAt..($lines.Count - 1)])
+            Set-Content -LiteralPath $f -Value ($lines -join '') -NoNewline -Encoding utf8
+            $hidden++
+        }
+        Write-Ok "技能降噪：新关 $hidden 个、本来已关 $already 个（/技能名 仍可用）"
+    } catch { Write-Warn2 "技能降噪跳过：$($_.Exception.Message)" }
 }
 
 # ────────────────────────────────────────────────────────────

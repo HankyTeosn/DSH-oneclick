@@ -325,5 +325,13 @@
         "counts": {}
       }
     }
-  }
+  },
+  "invocationOverrides": [
+    "{{DSH_HOME_JSON}}\\skills\\requesting-code-review\\SKILL.md",
+    "{{DSH_HOME_JSON}}\\skills\\netlify-deploy\\SKILL.md",
+    "{{DSH_HOME_JSON}}\\skills\\render-deploy\\SKILL.md",
+    "{{DSH_HOME_JSON}}\\skills\\frontend-design\\SKILL.md",
+    "{{DSH_HOME_JSON}}\\skills\\ds-geist\\SKILL.md",
+    "{{DSH_HOME_JSON}}\\skills\\web-design-analyzer\\SKILL.md"
+  ]
 }

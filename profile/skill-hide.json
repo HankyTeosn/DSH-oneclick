@@ -1,0 +1,23 @@
+{
+  "comment": "这些技能在 node_modules 里（pack / matt 两个 provider，skill-hub 管不到），install.ps1 直接给 SKILL.md 的 frontmatter 补 disable-model-invocation: true。只关模型自动调用，/技能名 仍可用，正文不动。",
+  "roots": {
+    "pack": "node_modules/dsh-skills-pack/skills",
+    "matt": "node_modules/dsh-mattpocock-skills/skills"
+  },
+  "skills": [
+    { "root": "pack", "dir": "venue-format" },
+    { "root": "pack", "dir": "cite-verify" },
+    { "root": "pack", "dir": "figure-tables" },
+    { "root": "pack", "dir": "rebuttal" },
+    { "root": "pack", "dir": "arxiv-prep" },
+    { "root": "pack", "dir": "latex-edit" },
+    { "root": "pack", "dir": "paper-review" },
+    { "root": "pack", "dir": "academic-unslop" },
+    { "root": "pack", "dir": "lit-review" },
+    { "root": "pack", "dir": "ds-tdd" },
+    { "root": "pack", "dir": "ds-review-loop" },
+    { "root": "matt", "dir": "research" },
+    { "root": "matt", "dir": "diagnosing-bugs" },
+    { "root": "matt", "dir": "tdd" }
+  ]
+}
