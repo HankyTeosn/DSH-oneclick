@@ -78,7 +78,10 @@
     right: 24
     bottom: 121
     petId: whale-girl
-    enabled: true
+    # 保持关闭：本机同时装了 dsh-pet 0.4.12（吃白饭的蓝色大肥鱼）与
+    # @linxin666/dsh-pet 0.4.22（web-all 的依赖，多宠物插件）。两个都开
+    # 会叠两只桌宠。若只想要 @linxin666 那只，先在插件管理页卸掉 dsh-pet。
+    enabled: false
 
 - id: tool-plugin-manager
   disabled: false
