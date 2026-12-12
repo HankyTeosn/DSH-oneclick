@@ -15,12 +15,12 @@ DSH 的加载树 = **bundle 层**（每个包自带 `cordis.patch.yml`）+ **pro
 | `profile/pnpm-lock.yaml` | `$DSH_HOME/profiles/desktop/pnpm-lock.yaml` | 冻结依赖树；`taotie-purge` 那条带 tarball sha512，`--frozen-lockfile` 会验 |
 | `profile/prompt-inject.md` | `$DSH_HOME/prompt-inject.md` | 注入到每轮的系统提示正文 |
 | `profile/dsh-skill-hub.json.tpl` | `$DSH_HOME/dsh-skill-hub.json` | 技能中枢：标签组、来源、开关覆盖（运行态数据剥掉了） |
-| `profile/pet.json` | `$DSH_HOME/pet.json` | 桌宠好感度、位置、尺寸 |
+| `profile/pet.json` | `$DSH_HOME/pet.json` | 桌宠外观（petId、位置、尺寸）。好感度与互动计数全部归零——那是本机数据 |
 | `profile/dsh-pet/main-config.jsonc` | `$DSH_HOME/dsh-pet/main-config.jsonc` | 桌宠主体配置：外观、物理、语音、托盘、记忆 provider |
 | `profile/skin-center-active.json` | `$DSH_HOME/skin-center-active.json` | 当前生效皮肤 |
 | `profile/dsh-windows-mcp.settings.json` | `$DSH_HOME/dsh-windows-mcp.settings.json` | Windows-MCP 工具链与桥参数 |
 | `profile/skill-hide.json` | （不落地） | 技能降噪名单，install.ps1 读它改 node_modules 里 SKILL.md 的 frontmatter |
-| `skills/*` | `$DSH_HOME/skills/*` | 15 个本机独有技能（其余 27 个由饕餮自带并自动铺） |
+| `skills/*` | `$DSH_HOME/skills/*` | 15 个本机独有技能。其余 27 个随饕餮 tarball 走，install.ps1 调 `seedBundledSkills()` 当场铺好，装完共 42 |
 | `agent-presets/*`（除 `skills/`） | `$DSH_HOME/.agent-presets/*` | superagent / redteam / unrestricted 预设 |
 | `agent-presets/<name>/skills/*` | `$DSH_HOME/<name>/skills/*` | 预设私有技能根（redteam 的 23 个） |
 | `vendor/taotie-purge-<v>.tgz` | `profiles/desktop/node_modules/taotie-purge` | 饕餮本体，`file:` 依赖装进来 |
@@ -47,7 +47,7 @@ workbuddy、free-search）。
 
 ## 技能的三层来源
 
-1. 饕餮自带 27 个，装好后自动铺到 `$DSH_HOME/skills/`（`skill-seed.js` 做三方合并，带基线文件，能分辨「用户改的」和「包升级的」）
+1. 饕餮自带 27 个，由 `install.ps1` 在安装阶段调 `seedBundledSkills()` 铺到 `$DSH_HOME/skills/`（`skill-seed.js` 做三方合并，带基线文件，能分辨「用户改的」和「包升级的」；重跑是 kept，不覆盖改动）。这一步显式传入 `DSH_HOME`——不传它按 `~/.dsh` 回落，会把基线写进真实用户目录
 2. 本仓库 `skills/` 里的 15 个（superpowers 那一组），只在本机存在，必须显式复制
 3. `dsh-skills-pack` 与 `dsh-mattpocock-skills` 两个 npm 包自带的技能，靠 bundle 挂载
 
