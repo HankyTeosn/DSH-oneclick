@@ -112,7 +112,6 @@ if (-not $hasMark) {
 }
 $DshHome = $DshHomeFull
 Write-Ok "DSH_HOME = $DshHome"
-$DshHomePosix = $DshHome -replace '\\', '/'
 
 # DSH 内核版本。四路探测，按可靠度排序：
 #   1. -DshVersion 显式传入
@@ -255,7 +254,6 @@ function Render($src, $dst) {
     # 所以两头都用 .NET 显式指定：读 UTF-8，写 UTF-8 无 BOM。
     $text = [IO.File]::ReadAllText($src, [Text.Encoding]::UTF8)
     $text = $text.Replace('{{DSH_HOME}}', $DshHome)
-    $text = $text.Replace('{{DSH_HOME_POSIX}}', $DshHomePosix)
     # JSON 里的反斜杠必须成对，否则渲染出的文件不是合法 JSON
     $text = $text.Replace('{{DSH_HOME_JSON}}', $DshHome.Replace('\', '\\'))
     $text = $text.Replace('{{DSH_VERSION}}', $DshVersion)
