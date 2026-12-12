@@ -28,7 +28,7 @@
 | `@liustack/modlens` | 图片阅读桥 |
 | `@wxg-prc-cpg/browser-skill-dsh-plugin` | 浏览器自动化 |
 
-**15 个本机技能**在 `skills/`：superpowers 那一组（brainstorming、TDD、调试、代码审查、计划执行、worktree、验证）。其余 27 个由饕餮自带，装好后自动铺。
+**15 个本机技能**在 `skills/`：superpowers 那一组（brainstorming、TDD、调试、代码审查、计划执行、worktree、验证）。其余 27 个随饕餮的 tarball 走，install.ps1 在安装阶段就调 `seedBundledSkills()` 铺好，装完当场就是 42 个，不用先启动一次 DSH。重跑是 kept 不是重装，你改过的技能不会被覆盖。
 
 **3 个 agent 预设**在 `agent-presets/`：`superagent`（默认）、`redteam`（红队）、`unrestricted`（无限制）。红队的 23 个技能随预设一起走，落到 `$DSH_HOME/redteam/skills`。
 
@@ -57,11 +57,11 @@ pwsh -NoProfile -File .\install.ps1
 
 `-DshVersion` 在两种情况下必须给：这台机器没装 DSH Desktop（脚本探不到内核），或者新机器上 Desktop 还没启动过一次（`profiles/desktop/package.json` 不存在）。不加 `-NonInteractive` 时脚本会停下来问你要版本号。
 
-脚本做六件事：探测环境 → 备份将被覆盖的文件（`*.bak-<时间戳>`）→ 渲染模板 → 铺技能与预设 → `pnpm install --frozen-lockfile` → 技能降噪 + 验收八项。验收不过会告诉你哪一项，并以非零码退出。
+脚本做六件事：探测环境 → 备份将被覆盖的文件（`*.bak-<时间戳>`）→ 渲染模板 → 铺技能与预设 → `pnpm install` → 铺饕餮自带技能 + 技能降噪 + 验收。验收不过会告诉你哪一项，并以非零码退出。
 
 仓库带 `profile/pnpm-lock.yaml`，所以 `pnpm install` 走冻结模式：依赖树固定，装的饕餮就是 `vendor/` 里那个 tarball（sha512 在 lock 里校验）。lock 缺失或不完整时才回退到不冻结的 `pnpm install`。
 
-验收八项：YAML 可解析且没有残留占位符、profile 依赖清单与 bundle 数对得上、14 个关键包真在 `node_modules` 里、技能目录落地、红队私有技能 ≥20 个、预设引用的饕餮子路径都在 exports 里、`.credentials.yaml` 没被仓库带走、`vendor/` 里 tarball 的 sha256 与 `vendor/SHA256SUMS.txt` 一致且 lock 指的就是它。
+验收十项：YAML 可解析且没有残留占位符、profile 依赖清单与 bundle 数对得上、关键包真在 `node_modules` 里、饕餮版本、技能目录 42 个（仓库 15 + 饕餮 27）、红队私有技能 ≥20 个、预设引用的饕餮子路径都在 exports 里、`.credentials.yaml` 没被仓库带走、`vendor/` 里 tarball 的 sha256 与 `vendor/SHA256SUMS.txt` 一致且 lock 指的就是它。任何一项不过都会指出是哪项并以非零码退出。
 
 ## 技能降噪
 
