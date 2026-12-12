@@ -462,8 +462,8 @@ console.log(`ok=${r.ok} total=${r.total} installed=${r.installed} kept=${r.kept}
 process.exit(r.ok === false ? 1 : 0);
 '@
     # 必须显式把 DSH_HOME 传进去。skill-seed 里是 dshHome() = process.env.DSH_HOME || os.homedir()/.dsh，
-    # 不传就会按默认路径写进真实用户目录——装到 D:\tmp\... 这种测试目录时照样去改 C:\Users\<你>\.dsh\skills。
-    # 实测就是这么把基线文件写进了本机真目录（正文没动，但行为是错的）。
+    # 不传就会按默认路径写进真实用户目录：装到非默认目录（比如测试用的临时目录）时照样去改它。
+    # 实测就是这么把基线文件写进了用户真目录（正文没动，但行为是错的）。
     $prevDshHome = $env:DSH_HOME
     $env:DSH_HOME = $DshHome
     Push-Location $profileDir
