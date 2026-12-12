@@ -444,6 +444,44 @@ if (Test-Path -LiteralPath $hideFile) {
     } catch { Write-Warn2 "技能降噪跳过：$($_.Exception.Message)" }
 }
 
+# ── 铺饕餮自带的 27 个技能 ──
+# 这 27 个不在仓库里，随 taotie-purge 的 tarball 走，正常情况下由饕餮在 DSH 启动时
+# 调 seedBundledSkills() 三方合并铺到 $DSH_HOME/skills。但那样装完当场只有仓库里的
+# 15 个，用户得先启动一次 DSH 才看得到全的 42 个，容易以为装漏了。
+# 这里在安装阶段直接调一次（幂等：每目录带 .taotie-skill-seed.json 基线，重跑是
+# kept 不是重装，用户改过的文件也不会被覆盖）。
+$seedJs = Join-Path $profileDir 'node_modules\taotie-purge\lib\taotie\skill-seed.js'
+if ((Test-Path -LiteralPath $seedJs) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+    # 静态 import 的模块说明符必须是字面量，不能写 process.argv[1]（ESM 语法要求）。
+    # 所以动态拼一个 file:/// URL 再 import()，注意路径里的空格和中文要编码。
+    $seedUrl = 'file:///' + [Uri]::EscapeUriString($seedJs.Replace('\', '/'))
+    $seedCode = @'
+const m = await import(process.argv[1]);
+const r = m.seedBundledSkills();
+console.log(`ok=${r.ok} total=${r.total} installed=${r.installed} kept=${r.kept} failed=${r.failed}`);
+process.exit(r.ok === false ? 1 : 0);
+'@
+    # 必须显式把 DSH_HOME 传进去。skill-seed 里是 dshHome() = process.env.DSH_HOME || os.homedir()/.dsh，
+    # 不传就会按默认路径写进真实用户目录——装到 D:\tmp\... 这种测试目录时照样去改 C:\Users\<你>\.dsh\skills。
+    # 实测就是这么把基线文件写进了本机真目录（正文没动，但行为是错的）。
+    $prevDshHome = $env:DSH_HOME
+    $env:DSH_HOME = $DshHome
+    Push-Location $profileDir
+    try {
+        $seedOut = & node --input-type=module -e $seedCode $seedUrl 2>&1
+        if ($LASTEXITCODE -eq 0) { Write-Ok "饕餮自带技能：$(($seedOut | Select-Object -Last 1))" }
+        else {
+            Write-Warn2 "饕餮自带技能没铺成（DSH 首次启动时会自己补）：$(($seedOut | Select-Object -Last 1))"
+        }
+    } catch { Write-Warn2 "饕餮自带技能跳过：$($_.Exception.Message)" }
+    finally {
+        Pop-Location
+        $env:DSH_HOME = $prevDshHome
+    }
+} else {
+    Write-Warn2 '没找到 node 或 skill-seed.js，饕餮自带的 27 个技能改由 DSH 启动时自动铺'
+}
+
 # ────────────────────────────────────────────────────────────
 Write-Step 6 '验收'
 
@@ -500,8 +538,11 @@ if (Test-Path -LiteralPath $nm) {
 # 6.4 技能落地
 $haveSkills = @(Get-ChildItem -LiteralPath $skillsDst -Directory -ErrorAction SilentlyContinue |
     Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'SKILL.md') })
-if ($haveSkills.Count -ge 15) { Write-Ok "技能目录 $($haveSkills.Count) 个（含饕餮自带的会更多）" }
-else { Write-Warn2 "技能目录只有 $($haveSkills.Count) 个，饕餮自带的那批要等它首次启动才铺" }
+# 期望 15（仓库）+ 27（饕餮 tarball）= 42。少的那部分要么是上文 seed 那步失败了，
+# 要么是用户自己删过；只在少于 15 时算错，中间状态给警告并说清怎么补。
+if ($haveSkills.Count -ge 42) { Write-Ok "技能目录 $($haveSkills.Count) 个（仓库 15 + 饕餮 27）" }
+elseif ($haveSkills.Count -ge 15) { Write-Warn2 "技能目录 $($haveSkills.Count) 个，比预期的 42 少——饕餮那批会在它下次启动时补齐" }
+else { Write-Bad "技能目录只有 $($haveSkills.Count) 个，连仓库自带的 15 个都没铺全" }
 
 # 6.4b 红队预设的私有技能根落到 $DSH_HOME/redteam/skills（预设里是 dshHomePath('redteam/skills')）
 $rtSkills = Join-Path (Join-Path $DshHome 'redteam') 'skills'
