@@ -109,6 +109,23 @@ lock 与本仓库解耦的部分：所有包名、版本、`specifier` 都是公
 `dsh-claude-style/`、`llm-deepseek/`、`taotie-purge-backups/`、`workbuddy-vault/`、
 `profiles/desktop/.plugin-manager/`（安装日志）、`profiles/desktop/.dsh-market/`（市场状态与收藏）。
 
+另外这些也在根下、同样不带：
+
+| 路径 | 是什么 | 新机的来源 |
+| --- | --- | --- |
+| `taotie-purge/` | 饕餮状态根，149 MB `objects/` + 89 MB `assets/` + 27 MB `backups/` | 空目录，插件自己建 |
+| `dsh-windows-mcp/` | Windows-MCP 工具链 172 MB（`toolchain/<ver>/windows-mcp/`） | 插件首次启动自己装 |
+| `dsh-ops/` | `shells/niubash-prepared/<sha>/assets/` 图标缓存 | 插件自己拉 |
+| `local-packages/` | 手工 `npm pack` 的旧包（`taotie-purge-2.4.0.tgz`） | 不需要，真源是 `vendor/` |
+| `redteam/` | 红队预设的私有技能根 + `preset-declare.json`（含本机绝对路径） | `install.ps1` 6.4b 从 `agent-presets/redteam/skills` 铺 |
+| `whale-audio/`、`whale-bubble-imgs/`、`whale-roles/` | 空目录 | 插件自己建 |
+| `prompt-inject.md.bak-*` | 换人格前的备份 | 不需要 |
+| `dsh-windows-mcp.versions.json` | 工具链版本账 | 插件自己记 |
+
+`taotie-purge/recipe.json` 看着像"换机清单"，其实不必带：里面 15 个插件全是 npm kind，
+仓库 `profile/package.json.tpl` 的 25 个依赖已覆盖 14 个，只差一个 `enabled: false` 的
+`dsh-agent-compare`；27 个技能则是随 tarball 走的（见上面「技能的三层来源」第 1 条）。
+
 `dsh-skill-hub.json` 例外：它既有个人的标签组/来源，也有运行态统计（`skillStats`、
 `marketSources` 的缓存、`coldRevisions`、`lastTotals`）。仓库里带的是模板版——保留标签组、
 来源、`invocationOverrides`，把 `skillStats` 之类的运行态清空，装完由插件自己重算。
