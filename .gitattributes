@@ -1,7 +1,8 @@
 # 默认交给 Git 自动判断，但下面几类必须钉死
 * text=auto eol=lf
 
-# PowerShell 脚本：必须 CRLF（powershell.exe 5.1 只认 BOM 判编码，BOM 作为文件内容一起存）
+# PowerShell 脚本：必须 CRLF。BOM 由文件内容本身携带（.gitattributes 管不到 BOM），
+# 已确认真实文件首字节是 EF BB BF，改文件时别把 BOM 丢了。
 *.ps1 text eol=crlf
 
 # skill 里的 shell 脚本要在 WSL / Linux 上跑，LF 是硬要求

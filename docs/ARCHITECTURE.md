@@ -12,9 +12,11 @@ DSH 的加载树 = **bundle 层**（每个包自带 `cordis.patch.yml`）+ **pro
 | `profile/cordis.patch.yml.tpl` | `$DSH_HOME/profiles/desktop/cordis.patch.yml` | 本机偏好：模型、主题、权限、shell、MCP 桥、外部插件 config 覆盖 |
 | `profile/cordis.yml` | `$DSH_HOME/profiles/desktop/cordis.yml` | 空入口表（树全由 patch 组成） |
 | `profile/pnpm-workspace.yaml` | `$DSH_HOME/profiles/desktop/pnpm-workspace.yaml` | hoisted 链接器 + `allowBuilds` + `minimumReleaseAgeExclude` |
+| `profile/pnpm-lock.yaml` | `$DSH_HOME/profiles/desktop/pnpm-lock.yaml` | 冻结依赖树；`taotie-purge` 那条带 tarball sha512，`--frozen-lockfile` 会验 |
 | `profile/prompt-inject.md` | `$DSH_HOME/prompt-inject.md` | 注入到每轮的系统提示正文 |
 | `profile/dsh-skill-hub.json.tpl` | `$DSH_HOME/dsh-skill-hub.json` | 技能中枢：标签组、来源、开关覆盖（运行态数据剥掉了） |
-| `profile/pet.json` | `$DSH_HOME/pet.json` | 桌宠状态与位置 |
+| `profile/pet.json` | `$DSH_HOME/pet.json` | 桌宠好感度、位置、尺寸 |
+| `profile/dsh-pet/main-config.jsonc` | `$DSH_HOME/dsh-pet/main-config.jsonc` | 桌宠主体配置：外观、物理、语音、托盘、记忆 provider |
 | `profile/skin-center-active.json` | `$DSH_HOME/skin-center-active.json` | 当前生效皮肤 |
 | `profile/dsh-windows-mcp.settings.json` | `$DSH_HOME/dsh-windows-mcp.settings.json` | Windows-MCP 工具链与桥参数 |
 | `profile/skill-hide.json` | （不落地） | 技能降噪名单，install.ps1 读它改 node_modules 里 SKILL.md 的 frontmatter |
@@ -22,6 +24,7 @@ DSH 的加载树 = **bundle 层**（每个包自带 `cordis.patch.yml`）+ **pro
 | `agent-presets/*`（除 `skills/`） | `$DSH_HOME/.agent-presets/*` | superagent / redteam / unrestricted 预设 |
 | `agent-presets/<name>/skills/*` | `$DSH_HOME/<name>/skills/*` | 预设私有技能根（redteam 的 23 个） |
 | `vendor/taotie-purge-<v>.tgz` | `profiles/desktop/node_modules/taotie-purge` | 饕餮本体，`file:` 依赖装进来 |
+| `vendor/SHA256SUMS.txt` | （不落地） | tarball 的 sha256，install.ps1 的 6.6 复算核对 |
 
 预设私有技能为什么不是落在 `.agent-presets/<name>/skills`：预设的 `skill-filesystem` 行写的是
 `!!js dshHomePath('redteam/skills')`，也就是 `$DSH_HOME/redteam/skills`。落错地方技能加载不到，
@@ -77,12 +80,34 @@ workbuddy、free-search）。
 | `{{TAOTIE_SPEC}}` | `file:./vendor/taotie-purge-<v>.tgz` |
 | `{{MODEL_PROVIDER}}` / `{{MODEL_NAME}}` | 默认 `workbuddy` / `deepseek-v4.1-flash`，可改 |
 
+## 依赖为什么带 lock
+
+`profile/pnpm-lock.yaml` 是从本机 `profiles/desktop/pnpm-lock.yaml` 剥出来的：
+`taotie-purge` 那一条原先是 `resolution: {directory: <本机开发路径>, type: directory}`
+（指向开发中的源码目录），改成
+
+```yaml
+  taotie-purge@file:./vendor/taotie-purge-2.7.0.tgz:
+    resolution: {integrity: sha512-..., tarball: file:./vendor/taotie-purge-2.7.0.tgz}
+```
+
+其余 3099 行原样保留。于是新机器上 `pnpm install --frozen-lockfile` 直接按锁文件装，
+解析结果与本机逐条一致，并且 pnpm 会用那条 `integrity` 校验 vendor 里的 tgz——换错 tarball
+会停在 `ERR_PNPM_TARBALL_INTEGRITY`，不会装出一个版本对不上的饕餮。
+
+lock 与本仓库解耦的部分：所有包名、版本、`specifier` 都是公开 registry 的坐标，没有绝对路径，
+没有本机用户名，也没有本机的 `node_modules` 哈希。template 里 `package.json` 的依赖 specifier
+与 lock 的 importer 段逐条对齐（install.ps1 只在 `-SkipInstall` 之外才跑，验证靠 6.2/6.3）。
+
 ## 不进仓库的东西
 
 换机能用、但不该带走的，全在 `$DSH_HOME` 根下：`.credentials.yaml`（API key）、
 `.workbuddy-*.json`（签到、账号池、成长活动缓存）、`.anonymous-user-id`、`sessions/`、
 `cache/`、`storages/`、`free-search-activity.json` / `free-search-payloads.json`、
-`dsh-usage/`、`attachments/`、`_backups/`、`state/`。
+`dsh-usage/`、`attachments/`、`_backups/`、`state/`、`task-board/`、`dsh-agents/`、
+`dsh-session-archive/`、`dsh-runtimes/`、`electron/`、`win-bash/`、`dsh-market/`、
+`dsh-claude-style/`、`llm-deepseek/`、`taotie-purge-backups/`、`workbuddy-vault/`、
+`profiles/desktop/.plugin-manager/`（安装日志）、`profiles/desktop/.dsh-market/`（市场状态与收藏）。
 
 `dsh-skill-hub.json` 例外：它既有个人的标签组/来源，也有运行态统计（`skillStats`、
 `marketSources` 的缓存、`coldRevisions`、`lastTotals`）。仓库里带的是模板版——保留标签组、

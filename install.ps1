@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     把本仓库的 DSH 配置装到这台机器上。
 
@@ -106,7 +106,7 @@ if ($DshVersionParam) { $DshVersion = $DshVersionParam }
 if (-not $DshVersion -and $env:DSH_HOST_ROOT) {
     $rt = Join-Path $env:DSH_HOST_ROOT 'desktop-runtime.json'
     if (Test-Path -LiteralPath $rt) {
-        try { $DshVersion = (Get-Content -LiteralPath $rt -Raw | ConvertFrom-Json).release.version } catch { }
+        try { $DshVersion = (ReadUtf8 $rt | ConvertFrom-Json).release.version } catch { }
     }
 }
 
@@ -118,7 +118,7 @@ if (-not $DshVersion) {
         foreach ($rel in 'resources\app\dsh\desktop-runtime.json', 'app\dsh\desktop-runtime.json') {
             $rt = Join-Path $root $rel
             if (Test-Path -LiteralPath $rt) {
-                try { $DshVersion = (Get-Content -LiteralPath $rt -Raw | ConvertFrom-Json).release.version } catch { }
+                try { $DshVersion = (ReadUtf8 $rt | ConvertFrom-Json).release.version } catch { }
                 if ($DshVersion) { break }
             }
         }
@@ -129,7 +129,7 @@ if (-not $DshVersion) {
     $probe = Join-Path $DshHome "profiles\$ProfileName\package.json"
     if (Test-Path -LiteralPath $probe) {
         try {
-            $j = Get-Content -LiteralPath $probe -Raw | ConvertFrom-Json
+            $j = ReadUtf8 $probe | ConvertFrom-Json
             $v = $j.dependencies.'@deepseek-ai/dsh-subagent-codex'
             if ($v -match '^\d+\.\d+\.\d+') { $DshVersion = $v }
         } catch { }
@@ -168,7 +168,7 @@ if (Test-Path -LiteralPath $tcRoot) {
     $verFile = Join-Path $DshHome 'dsh-windows-mcp.versions.json'
     $activeVer = $null
     if (Test-Path -LiteralPath $verFile) {
-        try { $activeVer = (Get-Content -LiteralPath $verFile -Raw | ConvertFrom-Json).active } catch { }
+        try { $activeVer = (ReadUtf8 $verFile | ConvertFrom-Json).active } catch { }
     }
     $dirs = if ($activeVer -and (Test-Path -LiteralPath (Join-Path $tcRoot $activeVer))) {
         @(Join-Path $tcRoot $activeVer)
@@ -200,7 +200,7 @@ if (-not (Test-Path -LiteralPath $profileDir)) {
     Write-Ok "新建 $profileDir"
 }
 
-foreach ($f in 'package.json', 'cordis.patch.yml', 'cordis.yml', 'pnpm-workspace.yaml') {
+foreach ($f in 'package.json', 'cordis.patch.yml', 'cordis.yml', 'pnpm-workspace.yaml', 'pnpm-lock.yaml') {
     Backup-IfExists (Join-Path $profileDir $f) | Out-Null
 }
 
@@ -218,8 +218,17 @@ foreach ($k in $personal.Keys) {
 # ────────────────────────────────────────────────────────────
 Write-Step 3 '渲染模板'
 
+# 读文本一律走这里。Get-Content -Raw 的默认编码在 pwsh 7 是 UTF-8、在 powershell.exe 5.1
+# 是系统 ANSI；5.1 按 GBK 去解 UTF-8 中文时字节错位，会把 0x0A 当成双字节的后半吃掉，
+# 多行粘成一行，正则 ^- id: 直接匹配不到（实测条目数从 21 掉到 16，看着像模板坏了）。
+function ReadUtf8($p) { return [IO.File]::ReadAllText($p, [Text.Encoding]::UTF8) }
+
 function Render($src, $dst) {
-    $text = Get-Content -LiteralPath $src -Raw
+    # 模板是 UTF-8。别指望 Get-Content -Raw 的默认编码：pwsh 7 默认 UTF-8，
+    # powershell.exe 5.1 却按系统 ANSI（中文机 = GBK）解码，中文先变乱码再写回去。
+    # Set-Content -Encoding utf8 两边也不一致（5.1 带 BOM，7 不带）。
+    # 所以两头都用 .NET 显式指定：读 UTF-8，写 UTF-8 无 BOM。
+    $text = [IO.File]::ReadAllText($src, [Text.Encoding]::UTF8)
     $text = $text.Replace('{{DSH_HOME}}', $DshHome)
     $text = $text.Replace('{{DSH_HOME_POSIX}}', $DshHomePosix)
     # JSON 里的反斜杠必须成对，否则渲染出的文件不是合法 JSON
@@ -231,7 +240,7 @@ function Render($src, $dst) {
     $text = $text.Replace('{{TAOTIE_SPEC}}', "file:./vendor/$($tgz.Name)")
     $text = $text.Replace('{{MODEL_PROVIDER}}', $ModelProvider)
     $text = $text.Replace('{{MODEL_NAME}}', $ModelName)
-    Set-Content -LiteralPath $dst -Value $text -NoNewline -Encoding utf8
+    [IO.File]::WriteAllText($dst, $text, (New-Object Text.UTF8Encoding $false))
 }
 
 # vendor 目录要在 profile 里，file: 依赖才是相对的
@@ -250,10 +259,24 @@ Copy-Item -LiteralPath (Join-Path $RepoRoot 'profile\cordis.yml') -Destination (
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'profile\pnpm-workspace.yaml') -Destination (Join-Path $profileDir 'pnpm-workspace.yaml') -Force
 Write-Ok 'cordis.yml + pnpm-workspace.yaml'
 
+# lock 跟着仓走进 profile：一致解析 + 校验 tarball 的 sha512，装出来的就是仓库 vendor 那个包，
+# 也省掉新机器上重新解析整棵依赖树。空文件或缺失才回退到不加 --frozen-lockfile。
+$lockSrc = Join-Path $RepoRoot 'profile\pnpm-lock.yaml'
+$lockDst = Join-Path $profileDir 'pnpm-lock.yaml'
+if ((Test-Path -LiteralPath $lockSrc) -and (Get-Item -LiteralPath $lockSrc).Length -gt 1024) {
+    Copy-Item -LiteralPath $lockSrc -Destination $lockDst -Force
+    Write-Ok "pnpm-lock.yaml（$([math]::Round((Get-Item -LiteralPath $lockDst).Length / 1KB)) KB）"
+    $hasLock = $true
+} else {
+    Write-Warn2 '仓库没有可用的 profile/pnpm-lock.yaml，改为 pnpm install（不冻结）'
+    $hasLock = $false
+}
+
 foreach ($map in @(
     @{ src = 'profile\prompt-inject.md';             dst = (Join-Path $DshHome 'prompt-inject.md') },
     @{ src = 'profile\dsh-skill-hub.json.tpl';       dst = (Join-Path $DshHome 'dsh-skill-hub.json'); render = $true },
     @{ src = 'profile\pet.json';                     dst = (Join-Path $DshHome 'pet.json') },
+    @{ src = 'profile\dsh-pet\main-config.jsonc';     dst = (Join-Path $DshHome 'dsh-pet\main-config.jsonc') },
     @{ src = 'profile\dsh-windows-mcp.settings.json';dst = (Join-Path $DshHome 'dsh-windows-mcp.settings.json') },
     @{ src = 'profile\skin-center-active.json';      dst = (Join-Path $DshHome 'skin-center-active.json') }
 )) {
@@ -341,9 +364,15 @@ if ($SkipInstall) {
     } else {
         Push-Location $profileDir
         try {
-            & pnpm install 2>&1 | Tee-Object -Variable pnpmOut | Out-Host
-            if ($LASTEXITCODE -ne 0) { Write-Bad "pnpm install 失败（exit $LASTEXITCODE）" }
-            else { Write-Ok 'pnpm install 完成' }
+            if ($hasLock) {
+                & pnpm install --frozen-lockfile 2>&1 | Tee-Object -Variable pnpmOut | Out-Host
+                if ($LASTEXITCODE -ne 0) { Write-Bad "pnpm install --frozen-lockfile 失败（exit $LASTEXITCODE）" }
+                else { Write-Ok 'pnpm install --frozen-lockfile 完成' }
+            } else {
+                & pnpm install 2>&1 | Tee-Object -Variable pnpmOut | Out-Host
+                if ($LASTEXITCODE -ne 0) { Write-Bad "pnpm install 失败（exit $LASTEXITCODE）" }
+                else { Write-Ok 'pnpm install 完成' }
+            }
         } finally { Pop-Location }
     }
 }
@@ -354,7 +383,7 @@ if ($SkipInstall) {
 $hideFile = Join-Path $RepoRoot 'profile\skill-hide.json'
 if (Test-Path -LiteralPath $hideFile) {
     try {
-        $hide = Get-Content -LiteralPath $hideFile -Raw | ConvertFrom-Json
+        $hide = ReadUtf8 $hideFile | ConvertFrom-Json
         $hidden = 0
         $already = 0
         foreach ($item in $hide.skills) {
@@ -362,7 +391,7 @@ if (Test-Path -LiteralPath $hideFile) {
             if (-not $rel) { Write-Bad "skill-hide.json 引用了未知 root：$($item.root)"; continue }
             $f = Join-Path $profileDir (Join-Path $rel (Join-Path $item.dir 'SKILL.md'))
             if (-not (Test-Path -LiteralPath $f)) { continue }
-            $text = Get-Content -LiteralPath $f -Raw
+            $text = [IO.File]::ReadAllText($f, [Text.Encoding]::UTF8)
             if ($text -match '(?m)^disable-model-invocation:\s*true') { $already++; continue }
             # 按行处理：找到 frontmatter 里的 description 行，紧跟其后插入（不依赖正则引擎选项）
             $lines = $text -split "(?<=\n)"
@@ -378,7 +407,7 @@ if (Test-Path -LiteralPath $hideFile) {
             if ($insertAt -lt 1) { Write-Warn2 "找不到 $($item.dir) 的 description 行，跳过"; continue }
             $eol = if ($text -match "`r`n") { "`r`n" } else { "`n" }
             $lines = @($lines[0..($insertAt - 1)]) + @("disable-model-invocation: true$eol") + @($lines[$insertAt..($lines.Count - 1)])
-            Set-Content -LiteralPath $f -Value ($lines -join '') -NoNewline -Encoding utf8
+            [IO.File]::WriteAllText($f, ($lines -join ''), (New-Object Text.UTF8Encoding $false))
             $hidden++
         }
         Write-Ok "技能降噪：新关 $hidden 个、本来已关 $already 个（/技能名 仍可用）"
@@ -391,7 +420,7 @@ Write-Step 6 '验收'
 # 6.1 YAML 能解析、条目数与期望一致
 $patchFile = Join-Path $profileDir 'cordis.patch.yml'
 if (Test-Path -LiteralPath $patchFile) {
-    $raw = Get-Content -LiteralPath $patchFile -Raw
+    $raw = ReadUtf8 $patchFile
     if ($raw -match '\{\{') { Write-Bad 'cordis.patch.yml 里还有没替换的占位符' }
     elseif ($raw -notmatch '(?m)^- id:') { Write-Bad 'cordis.patch.yml 里没有顶层条目' }
     else {
@@ -406,7 +435,7 @@ if (Test-Path -LiteralPath $patchFile) {
 $pkgFile = Join-Path $profileDir 'package.json'
 if (Test-Path -LiteralPath $pkgFile) {
     try {
-        $pkg = Get-Content -LiteralPath $pkgFile -Raw | ConvertFrom-Json
+        $pkg = ReadUtf8 $pkgFile | ConvertFrom-Json
         $depCount = @($pkg.dependencies.PSObject.Properties).Count
         $bundleCount = @($pkg.dsh.profile.bundles).Count
         Write-Ok "package.json：$depCount 个依赖、$bundleCount 个 bundle"
@@ -431,7 +460,7 @@ if (Test-Path -LiteralPath $nm) {
 
     $tp = Join-Path $nm 'taotie-purge\package.json'
     if (Test-Path -LiteralPath $tp) {
-        $tv = (Get-Content -LiteralPath $tp -Raw | ConvertFrom-Json).version
+        $tv = (ReadUtf8 $tp | ConvertFrom-Json).version
         Write-Ok "饕餮 $tv"
     }
 } else {
@@ -456,7 +485,7 @@ if (Test-Path -LiteralPath $rtSkills) {
 $rtYml = Join-Path $presetDst 'redteam\agent.cordis.yml'
 $tpPkgFile = Join-Path $nm 'taotie-purge\package.json'
 if ((Test-Path -LiteralPath $rtYml) -and (Test-Path -LiteralPath $tpPkgFile)) {
-    $tpPkg = Get-Content -LiteralPath $tpPkgFile -Raw | ConvertFrom-Json
+    $tpPkg = ReadUtf8 $tpPkgFile | ConvertFrom-Json
     $exports = @($tpPkg.exports.PSObject.Properties.Name)
     $activeRefs = @(Select-String -LiteralPath $rtYml -Pattern '^\s*name:\s*taotie-purge/([^\s#]+)' |
         ForEach-Object { $_.Matches[0].Groups[1].Value })
@@ -471,6 +500,22 @@ if ((Test-Path -LiteralPath $rtYml) -and (Test-Path -LiteralPath $tpPkgFile)) {
 # 6.5 无密钥泄漏
 $creds = Join-Path $DshHome '.credentials.yaml'
 if (Test-Path -LiteralPath $creds) { Write-Ok '.credentials.yaml 在本机，没被仓库带走' }
+
+# 6.6 lock 与 vendor 对得上：integrity 必须等于仓库里那个 tarball 的真实 sha512
+if ($hasLock) {
+    $lockText = ReadUtf8 $lockDst
+    $tarballSha = (Get-FileHash -LiteralPath (Join-Path $vendorDst $tgz.Name) -Algorithm SHA256).Hash.ToLower()
+    $shaFile = Join-Path $RepoRoot 'vendor\SHA256SUMS.txt'
+    if (Test-Path -LiteralPath $shaFile) {
+        $expect = ((ReadUtf8 $shaFile) -split "`n" |
+            Where-Object { $_ -match [regex]::Escape($tgz.Name) } |
+            ForEach-Object { ($_ -split '\s+')[0] }) | Select-Object -First 1
+        if ($expect -and $expect.Trim().ToLower() -eq $tarballSha) { Write-Ok "tarball sha256 与 vendor/SHA256SUMS.txt 一致（$tarballSha）" }
+        elseif ($expect) { Write-Bad "tarball sha256 不符：实测 $tarballSha，记录 $expect" }
+    }
+    if ($lockText -match [regex]::Escape($tgz.Name)) { Write-Ok 'lock 指向的 tarball 就是 vendor 里这个' }
+    else { Write-Bad "lock 里没有 $($tgz.Name) 的 file: 条目 —— vendor 与 lock 版本不匹配" }
+}
 
 # ────────────────────────────────────────────────────────────
 Write-Host ''

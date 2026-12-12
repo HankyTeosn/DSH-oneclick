@@ -33,10 +33,10 @@
 - id: ui-chat
   name: "@deepseek-ai/dsh-client-ui-chat"
   config:
-    transcriptView: standard
+    transcriptView: verbose
+    foldedReplies: final
     performanceUsage: detailed
     linkOpening: new-tab
-    foldedReplies: final
 
 - id: ui-settings
   name: "@deepseek-ai/dsh-client-ui-settings"
@@ -61,7 +61,7 @@
 - id: ui-conversation
   name: "@deepseek-ai/dsh-client-ui-conversation"
   config:
-    busyEnter: steer
+    busyEnter: queue
 
 - id: agent-preset-registry
   name: "@deepseek-ai/dsh-agent-preset-registry"
@@ -303,18 +303,36 @@
       - invalid-response
       - unknown
     blockedDomains: []
+    uiLang: ""
+    promptStatePages: []
+    promptStateIndex: 0
+    promptToolsLang: ""
+    promptConstraintsPages: []
+    promptConstraintsIndex: 0
+    promptDisplayPages: []
+    promptDisplayIndex: 0
+    disabledTools: []
     keyStorage: credentials
     safeSearch: off
     fetchProviderTakeover: true
     fetchProviderForce: false
+    googleCseId: ""
     metasoScope: webpage
+    yandexFolderId: ""
     yandexSearchType: auto
     yuanbaoMode: 0
+    yuanbaoSite: ""
+    deepseekToolsBaseUrl: ""
+    tavilyBaseUrl: ""
     zhipuSearchEngine: search_std
     snippetMaxChars: 600
     snippetBudgetChars: 0
     deepseekToolsMinScore: 0
     browserFetch: true
+    browserPath: ""
+    searchProxy: ""
+    deepseekFetchBaseUrl: ""
+    allowFakeIpCidrs: []
     fetchPrefer: exa
     platforms:
       - github
