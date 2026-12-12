@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     把本仓库的 DSH 配置装到这台机器上。
 
@@ -294,16 +294,40 @@ Write-Ok "$skillCount 个技能"
 $presetDst = Join-Path $DshHome '.agent-presets'
 if (-not (Test-Path -LiteralPath $presetDst)) { New-Item -ItemType Directory -Path $presetDst -Force | Out-Null }
 $presetCount = 0
+# 预设目录里的 skills/ 是这个预设私有的技能根，不能直接跟着预设落进
+# .agent-presets/<name>/skills —— agent.cordis.yml 里用的是 dshHomePath('redteam/skills')，
+# 也就是 $DSH_HOME/redteam/skills。落错地方技能就加载不到。所以复制时排除 skills/，
+# 下面单独铺到 $DSH_HOME/<name>/skills。
 Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'agent-presets') -Directory | ForEach-Object {
     $dst = Join-Path $presetDst $_.Name
     if ((Test-Path -LiteralPath $dst) -and -not $Overwrite) {
         Write-Warn2 "跳过预设 $($_.Name)（已存在）"
         return
     }
-    Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force
+    if (Test-Path -LiteralPath $dst) { Backup-IfExists $dst | Out-Null }
+    New-Item -ItemType Directory -Path $dst -Force | Out-Null
+    Get-ChildItem -LiteralPath $_.FullName -Force | Where-Object { $_.Name -ne 'skills' } | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force
+    }
     $script:presetCount++
 }
 Write-Ok "$presetCount 个 agent 预设"
+
+# 预设私有技能根：agent-presets/<name>/skills → $DSH_HOME/<name>/skills
+$presetSkillCount = 0
+Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'agent-presets') -Directory | ForEach-Object {
+    $src = Join-Path $_.FullName 'skills'
+    if (-not (Test-Path -LiteralPath $src)) { return }
+    $dst = Join-Path (Join-Path $DshHome $_.Name) 'skills'
+    if (-not (Test-Path -LiteralPath $dst)) { New-Item -ItemType Directory -Path $dst -Force | Out-Null }
+    Get-ChildItem -LiteralPath $src -File | ForEach-Object {
+        $t = Join-Path $dst $_.Name
+        if ((Test-Path -LiteralPath $t) -and -not $Overwrite) { return }
+        Copy-Item -LiteralPath $_.FullName -Destination $t -Force
+        $script:presetSkillCount++
+    }
+}
+if ($presetSkillCount) { Write-Ok "$presetSkillCount 个预设私有技能" }
 
 # ────────────────────────────────────────────────────────────
 Write-Step 5 '装依赖'
@@ -397,7 +421,9 @@ if (Test-Path -LiteralPath $nm) {
     $missing = @()
     foreach ($dep in @('taotie-purge', 'billion-context', 'dsh-better-sidebar', 'dsh-context',
                        'dsh-claude-style', 'dsh-windows-mcp', 'dsh-plugin-save-token',
-                       'dshmarket', 'dsh-codex-subscription', 'dsh-connect-workbuddy')) {
+                       'dshmarket', 'dsh-codex-subscription', 'dsh-connect-workbuddy',
+                       '@michengai/dsh-skills-manager', '@vectorize-io/hindsight-coding-agents',
+                       '@wxg-prc-cpg/browser-skill-dsh-plugin', 'dsh-free-search')) {
         if (-not (Test-Path -LiteralPath (Join-Path $nm $dep))) { $missing += $dep }
     }
     if ($missing.Count) { Write-Bad "node_modules 缺：$($missing -join ', ')" }
@@ -418,6 +444,30 @@ $haveSkills = @(Get-ChildItem -LiteralPath $skillsDst -Directory -ErrorAction Si
 if ($haveSkills.Count -ge 15) { Write-Ok "技能目录 $($haveSkills.Count) 个（含饕餮自带的会更多）" }
 else { Write-Warn2 "技能目录只有 $($haveSkills.Count) 个，饕餮自带的那批要等它首次启动才铺" }
 
+# 6.4b 红队预设的私有技能根落到 $DSH_HOME/redteam/skills（预设里是 dshHomePath('redteam/skills')）
+$rtSkills = Join-Path (Join-Path $DshHome 'redteam') 'skills'
+if (Test-Path -LiteralPath $rtSkills) {
+    $rtCount = @(Get-ChildItem -LiteralPath $rtSkills -File -Filter '*.md' -ErrorAction SilentlyContinue).Count
+    if ($rtCount -ge 20) { Write-Ok "红队技能 $rtCount 个" }
+    else { Write-Warn2 "红队技能只有 $rtCount 个（期望 23）" }
+} else { Write-Warn2 "没有 $rtSkills —— 红队预设会缺技能" }
+
+# 6.4c 预设里引用的插件子路径必须真的在 exports 里（2.7.0 删了 ./redteam/tools 这类）
+$rtYml = Join-Path $presetDst 'redteam\agent.cordis.yml'
+$tpPkgFile = Join-Path $nm 'taotie-purge\package.json'
+if ((Test-Path -LiteralPath $rtYml) -and (Test-Path -LiteralPath $tpPkgFile)) {
+    $tpPkg = Get-Content -LiteralPath $tpPkgFile -Raw | ConvertFrom-Json
+    $exports = @($tpPkg.exports.PSObject.Properties.Name)
+    $activeRefs = @(Select-String -LiteralPath $rtYml -Pattern '^\s*name:\s*taotie-purge/([^\s#]+)' |
+        ForEach-Object { $_.Matches[0].Groups[1].Value })
+    $broken = @()
+    foreach ($ref in $activeRefs) {
+        if ($exports -notcontains "./$ref") { $broken += "taotie-purge/$ref" }
+    }
+    if ($broken.Count) { Write-Bad "redteam 预设引用了饕餮 $($tpPkg.version) 已移除的子路径：$($broken -join ', ')" }
+    else { Write-Ok "redteam 预设引用的饕餮子路径都在（$($tpPkg.version)）" }
+}
+
 # 6.5 无密钥泄漏
 $creds = Join-Path $DshHome '.credentials.yaml'
 if (Test-Path -LiteralPath $creds) { Write-Ok '.credentials.yaml 在本机，没被仓库带走' }
@@ -428,10 +478,11 @@ if ($Fail -eq 0) {
     Write-Host '装好了。' -ForegroundColor Green
     Write-Host '接下来：'
     Write-Host '  1. 完全退出 DSH Desktop（托盘也要退）再启动'
-    Write-Host '  2. 首次启动后饕餮会按配方从 npm 拉 14 个宿主半（约 126 MB），'
-    Write-Host '     日志在 $DSH_HOME\taotie-purge\logs\ 下'
-    Write-Host '  3. 拉完再重启一次，那些 file:// 条目才生效'
-    Write-Host '  4. Settings → Desktop 里装 windows-mcp 工具链（如果第 1 步没探到）'
+    Write-Host '  2. 饕餮 2.7.0 起不再代挂外部插件：那 14 个包由 dsh.profile.bundles 直接挂载，'
+    Write-Host '     界面也由它们自己提供，不需要等开机拉 126 MB 宿主半副本了'
+    Write-Host '  3. Settings → Desktop 里装 windows-mcp 工具链（如果第 1 步没探到）'
+    Write-Host '  4. 红队预设里的 redteam_* 工具面在 2.7.0 已下线（演练台被移除），'
+    Write-Host '     预设本身能挂载，只缺那层工具；真要用就把 vendor 换回 2.6.1'
 } else {
     Write-Host "有 $Fail 项没通过，看上面的 XX。" -ForegroundColor Red
     Write-Host "回滚：把 $profileDir 下 *.bak-$Stamp 改回原名。"

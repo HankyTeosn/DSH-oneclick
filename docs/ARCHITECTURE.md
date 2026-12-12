@@ -8,28 +8,39 @@ DSH 的加载树 = **bundle 层**（每个包自带 `cordis.patch.yml`）+ **pro
 
 | 仓库内 | 落地位置 | 作用 |
 |---|---|---|
-| `profile/package.json.tpl` | `$DSH_HOME/profiles/desktop/package.json` | 依赖清单 + `dsh.profile.bundles` 加载顺序 |
-| `profile/cordis.patch.yml.tpl` | `$DSH_HOME/profiles/desktop/cordis.patch.yml` | 本机偏好：模型、主题、权限、shell、MCP 桥 |
+| `profile/package.json.tpl` | `$DSH_HOME/profiles/desktop/package.json` | 依赖清单（25 条）+ `dsh.profile.bundles` 加载顺序（35 条） |
+| `profile/cordis.patch.yml.tpl` | `$DSH_HOME/profiles/desktop/cordis.patch.yml` | 本机偏好：模型、主题、权限、shell、MCP 桥、外部插件 config 覆盖 |
 | `profile/cordis.yml` | `$DSH_HOME/profiles/desktop/cordis.yml` | 空入口表（树全由 patch 组成） |
-| `profile/pnpm-workspace.yaml` | `$DSH_HOME/profiles/desktop/pnpm-workspace.yaml` | hoisted 链接器 + 允许构建的包 |
+| `profile/pnpm-workspace.yaml` | `$DSH_HOME/profiles/desktop/pnpm-workspace.yaml` | hoisted 链接器 + `allowBuilds` + `minimumReleaseAgeExclude` |
 | `profile/prompt-inject.md` | `$DSH_HOME/prompt-inject.md` | 注入到每轮的系统提示正文 |
-| `profile/dsh-skill-hub.json` | `$DSH_HOME/dsh-skill-hub.json` | 技能中枢：标签组、来源、开关覆盖 |
+| `profile/dsh-skill-hub.json.tpl` | `$DSH_HOME/dsh-skill-hub.json` | 技能中枢：标签组、来源、开关覆盖（运行态数据剥掉了） |
 | `profile/pet.json` | `$DSH_HOME/pet.json` | 桌宠状态与位置 |
 | `profile/skin-center-active.json` | `$DSH_HOME/skin-center-active.json` | 当前生效皮肤 |
 | `profile/dsh-windows-mcp.settings.json` | `$DSH_HOME/dsh-windows-mcp.settings.json` | Windows-MCP 工具链与桥参数 |
-| `skills/*` | `$DSH_HOME/skills/*` | 15 个本机独有技能（其余由饕餮自带并自动铺） |
-| `agent-presets/*` | `$DSH_HOME/.agent-presets/*` | superagent / redteam / unrestricted 预设 |
+| `profile/skill-hide.json` | （不落地） | 技能降噪名单，install.ps1 读它改 node_modules 里 SKILL.md 的 frontmatter |
+| `skills/*` | `$DSH_HOME/skills/*` | 15 个本机独有技能（其余 27 个由饕餮自带并自动铺） |
+| `agent-presets/*`（除 `skills/`） | `$DSH_HOME/.agent-presets/*` | superagent / redteam / unrestricted 预设 |
+| `agent-presets/<name>/skills/*` | `$DSH_HOME/<name>/skills/*` | 预设私有技能根（redteam 的 23 个） |
 | `vendor/taotie-purge-<v>.tgz` | `profiles/desktop/node_modules/taotie-purge` | 饕餮本体，`file:` 依赖装进来 |
 
-## 为什么 taotie 的 14 个 insert 行不在模板里
+预设私有技能为什么不是落在 `.agent-presets/<name>/skills`：预设的 `skill-filesystem` 行写的是
+`!!js dshHomePath('redteam/skills')`，也就是 `$DSH_HOME/redteam/skills`。落错地方技能加载不到，
+所以 install.ps1 复制预设时排除 `skills/`，单独铺到 `$DSH_HOME/<name>/skills`。
 
-饕餮启动时会给每个宿主半插一条指向
+## 为什么 taotie 的 insert 行不在模板里（2.7.0 之后这条其实不成立了）
+
+2.6.x 及以前：饕餮启动时会给每个宿主半插一条指向
 `$DSH_HOME/taotie-purge/host-only/<slug>--entry/index.js` 的 `file://` 行，并裹上
-`# >>> taotie plugin-native: host:<slug> >>>` 标记。换机器后这些路径全部失效，
-写进模板只会造成 14 处坏引用。让饕餮自己按 `recipe.json` 重建才对。
+`# >>> taotie plugin-native: host:<slug> >>>` 标记。
 
-同理，`taotie-purge/vendor/host/` 里的 126 MB 宿主半副本不进仓库 —— 饕餮开机自检发现
-缺包会按配方从 npm 拉回来。第一次启动后需要**重启一次**让那些 `file://` 条目生效。
+2.7.0 把这条路整个砍了：`HOST_PLUGINS` 清空，`installHostPlugins` 变空转，开机不再写托管块。
+副作用是同一个插件曾经被注册两遍（包名一条 + `file://` 影子入口一条，`applyPatches` 用 `name`
+作断言，两条 name 不同谁也不覆盖谁，probe-compose 实测 10 个 entryId 各两份）。
+
+现在那 14 个外部包直接进 `dsh.profile.bundles`，靠各自 `dsh.bundle.patch` 的 insert 行注册。
+所以 `cordis.patch.yml.tpl` 里既没有托管块，也不需要为它们留位——`# >>> 外部插件 config 覆盖 >>>`
+那一段只保留包没自带、或本机特有的 config 差异（better-sidebar、claude-style、codex-subscription、
+workbuddy、free-search）。
 
 ## 技能的三层来源
 
@@ -37,14 +48,42 @@ DSH 的加载树 = **bundle 层**（每个包自带 `cordis.patch.yml`）+ **pro
 2. 本仓库 `skills/` 里的 15 个（superpowers 那一组），只在本机存在，必须显式复制
 3. `dsh-skills-pack` 与 `dsh-mattpocock-skills` 两个 npm 包自带的技能，靠 bundle 挂载
 
+红队那 23 个是第四类：不属于上面任何一层，跟着 `agent-presets/redteam/skills/` 走。
+
+## 红队预设的断链
+
+`agent-presets/redteam/agent.cordis.yml` 原有一行 `name: taotie-purge/redteam/tools`，提供 56 个
+`redteam_*` 工具（preflight / agent_slot / score_list / asset_query / engagement_open …）。
+2.7.0 删了 `lib/redteam/`（20 个模块 / 1.1 MB）、`presets/redteam/`、`skills/redteam/`，exports 也
+不再有 `./redteam/tools`，那一行会报 `ERR_PACKAGE_PATH_NOT_EXPORTED` 并让整个预设挂掉。
+
+本仓库里它已被注释掉，旁边写了回退说明。install.ps1 的 6.4c 会读 `$DSH_HOME/.agent-presets/redteam/agent.cordis.yml`
+里的活动 `name: taotie-purge/<sub>` 行，逐个比对饕餮 package.json 的 exports，有缺失直接报错——
+以后谁把这一行取消注释又没换回 2.6.1，装完就会看到红字。
+
+`lib/identity.js` 的 `isRedteamSession` / `modePromptText` 和 `lib/capability-protocol.js` 的
+`REDTEAM_*` 协议串是提示词层的东西，2.7.0 保留了，所以红队人设本身仍然有效。
+
 ## 变量
 
 | 占位符 | 取值 |
 |---|---|
 | `{{DSH_HOME}}` | 通常是 `C:\Users\<你>\.dsh` |
 | `{{DSH_HOME_POSIX}}` | 同上，正斜杠形式 |
+| `{{DSH_HOME_JSON}}` | 同上，反斜杠成对转义（写进 JSON 用） |
 | `{{DSH_VERSION}}` | 与已装 DSH 内核一致的版本号（脚本自动探测） |
 | `{{PWSH_PATH}}` | PowerShell 7 路径，找不到时回退 `pwsh` |
 | `{{WINDOWS_MCP_EXE}}` | windows-mcp 工具链 exe，没装则留空由插件自己装 |
 | `{{TAOTIE_SPEC}}` | `file:./vendor/taotie-purge-<v>.tgz` |
 | `{{MODEL_PROVIDER}}` / `{{MODEL_NAME}}` | 默认 `workbuddy` / `deepseek-v4.1-flash`，可改 |
+
+## 不进仓库的东西
+
+换机能用、但不该带走的，全在 `$DSH_HOME` 根下：`.credentials.yaml`（API key）、
+`.workbuddy-*.json`（签到、账号池、成长活动缓存）、`.anonymous-user-id`、`sessions/`、
+`cache/`、`storages/`、`free-search-activity.json` / `free-search-payloads.json`、
+`dsh-usage/`、`attachments/`、`_backups/`、`state/`。
+
+`dsh-skill-hub.json` 例外：它既有个人的标签组/来源，也有运行态统计（`skillStats`、
+`marketSources` 的缓存、`coldRevisions`、`lastTotals`）。仓库里带的是模板版——保留标签组、
+来源、`invocationOverrides`，把 `skillStats` 之类的运行态清空，装完由插件自己重算。

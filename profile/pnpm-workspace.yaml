@@ -3,6 +3,12 @@ packages:
 
 nodeLinker: hoisted
 autoInstallPeers: false
+# pnpm 的 minimumReleaseAge 会挡住发布不满 N 天的版本，这几个是刚发不久的，
+# 显式放行，否则 install 会静默回退到旧版或报 ERR_PNPM_NO_MATCHING_VERSION。
+minimumReleaseAgeExclude:
+  - dsh-pet@0.4.13
+  - dsh-windows-mcp@0.2.20
+  - dshmarket@1.88.0
 allowBuilds:
   cloudflared: true
   cpu-features: true

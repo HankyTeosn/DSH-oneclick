@@ -4,9 +4,14 @@
 # 占位符替换成本机真实值。不要手工改生成结果，改模板。
 #
 # 这里**只放**跟机器无关的偏好（模型、主题、权限、界面行为）。
-# 14 个 taotie 宿主半的 insert 行不在这里——饕餮启动时会自己插入并带
-# `# >>> taotie plugin-native: host:xxx >>>` 标记，写进模板换机就变成
-# 指向别人家目录的坏路径。
+#
+# 饕餮 2.7.0 起不再代挂别的插件：`HOST_PLUGINS` 清空，开机不往 profile patch
+# 里写 `# >>> taotie plugin-native: host:<slug> >>>` 托管块，那 14 个包改由各自
+# `dsh.bundle.patch` 的 insert 行 + `dsh.profile.bundles` 注册（见 package.json.tpl）。
+# 所以本文件里既没有托管块，也不需要为它们留位。
+#
+# 同样不在这里的：账号 id、登录态、模型目录缓存、代理池成员列表。
+# 那些属于本机身份，换机必须重新登录、重新拉目录。
 
 - id: agent-default-model
   name: "@deepseek-ai/dsh-agent-default-model"
@@ -28,9 +33,10 @@
 - id: ui-chat
   name: "@deepseek-ai/dsh-client-ui-chat"
   config:
-    transcriptView: detailed
+    transcriptView: standard
     performanceUsage: detailed
     linkOpening: new-tab
+    foldedReplies: final
 
 - id: ui-settings
   name: "@deepseek-ai/dsh-client-ui-settings"
@@ -62,7 +68,7 @@
   config:
     default: standard
     # superagent 由 taotie-purge 的 presets-plugin 注册（见其 presets/superagent/），
-    # 这里只指定默认选中项。
+    # 这里只指定默认选中项。切默认预设前先确认 occupied 里有该 id。
     selectedDefault: superagent
 
 - id: ui-theme
@@ -78,8 +84,8 @@
     right: 24
     bottom: 121
     petId: whale-girl
-    # 保持关闭：本机同时装了 dsh-pet 0.4.12（吃白饭的蓝色大肥鱼）与
-    # @linxin666/dsh-pet 0.4.22（web-all 的依赖，多宠物插件）。两个都开
+    # 保持关闭：本机同时装了 dsh-pet（吃白饭的蓝色大肥鱼）与
+    # @linxin666/dsh-pet（web-all 的依赖，多宠物插件）。两个都开
     # 会叠两只桌宠。若只想要 @linxin666 那只，先在插件管理页卸掉 dsh-pet。
     enabled: false
 
@@ -149,3 +155,185 @@
   name: "@deepseek-ai/dsh-client-ui-settings-general"
   config:
     welcomeNoticeVersion: 2026-09-28.1
+
+# >>> 外部插件 config 覆盖 >>>
+# 这些插件由 profile 的 dsh.profile.bundles 自己挂载；本段只保留
+# 包没自带、或本机特有的配置差异。
+
+- id: better-sidebar
+  name: 'dsh-better-sidebar'
+  config:
+    agentOpenTools: true
+
+- id: ui-skin-claude-style
+  name: 'dsh-claude-style'
+  config:
+    brand: claude
+    sodium: on
+    soundCues: soft
+
+- id: codex-subscription
+  name: 'dsh-codex-subscription'
+  config:
+    webProvidersManagedByDsh: true
+    webFetchFallbackProvider: fs-quality-fetch
+    composerPredictions: on
+    quickQuotaMode: forecast
+    connectors: ask
+    webSearchFallbackProvider: ddg
+
+# WorkBuddy 连接器：只留界面与刷新偏好。
+# accounts / pool.memberAccountIds / lastCatalog 都是本机身份与缓存，
+# 换机后必须在插件面板里重新登录，插件会自己重拉模型目录。
+- id: dsh-connect-workbuddy
+  name: dsh-connect-workbuddy
+  config:
+    regions:
+      cn:
+        enabled: true
+        showCreditsInMainUi: true
+        autoRefreshMultipliers: true
+        multiplierRefreshHours: 6
+        showNewModelsInMainUi: false
+        creditPosition: composer
+        imageToolEnabled: false
+        videoToolEnabled: false
+
+# dsh-free-search：纯引擎编排偏好，不含密钥。
+# keyStorage 是 credentials —— 各家的 API key 存在 .credentials.yaml 里，
+# 那个文件永远不进仓库，新机自己在设置页填。
+- id: web-search-free
+  name: dsh-free-search
+  config:
+    disabledEngines: []
+    bingMarket: zh-CN
+    provider: auto
+    sidebarEntry: true
+    slashCommands: true
+    keylessFirst: true
+    allowedEngines:
+      - ddg
+      - ddg-lite
+      - bing
+      - anysearch
+      - searxng
+      - exa
+      - tavily
+      - keenable
+      - firecrawl
+      - parallel
+      - you
+      - baidu-html
+      - so360
+      - sogou
+      - wechat
+      - toutiao
+    fallbackOrder:
+      - ddg
+      - ddg-lite
+      - bing
+      - anysearch
+      - searxng
+      - degoog
+      - exa
+      - tavily
+      - keenable
+      - firecrawl
+      - parallel
+      - brave
+      - zhipu
+      - perplexity
+      - serpbase
+      - serper
+      - serply
+      - outcrawl
+      - google
+      - metaso
+      - yandex
+      - yuanbao
+      - specstream
+      - tapline
+      - deepseek-official
+      - deepseek-tools
+      - you
+      - baidu
+      - baidu-html
+      - so360
+      - sogou
+      - wechat
+      - toutiao
+      - kimi
+      - aliyun
+      - doubao
+      - tinyfish
+      - jina
+      - zhihu_global
+      - zhihu_site
+      - agy
+      - openai
+      - gemini
+      - claude
+    chainEnabled:
+      - exa
+      - tavily
+      - keenable
+      - firecrawl
+      - parallel
+      - you
+      - bing
+      - anysearch
+      - ddg
+      - ddg-lite
+      - searxng
+    poolPolicy: off
+    zhPool:
+      - bing
+      - baidu
+      - aliyun
+      - anysearch
+    enPool:
+      - bing
+      - exa
+      - tavily
+    fallbackOn:
+      - quota
+      - auth
+      - bot-wall
+      - transient
+      - invalid-response
+      - unknown
+    blockedDomains: []
+    keyStorage: credentials
+    safeSearch: off
+    fetchProviderTakeover: true
+    fetchProviderForce: false
+    metasoScope: webpage
+    yandexSearchType: auto
+    yuanbaoMode: 0
+    zhipuSearchEngine: search_std
+    snippetMaxChars: 600
+    snippetBudgetChars: 0
+    deepseekToolsMinScore: 0
+    browserFetch: true
+    fetchPrefer: exa
+    platforms:
+      - github
+      - v2ex
+      - bilibili
+      - reddit
+      - hn
+      - stackoverflow
+      - wikipedia
+      - npm
+      - youtube
+      - vimeo
+      - juejin
+      - douban
+      - qiita
+      - x
+    cacheTtl: 5
+    multiMaxEngines: 0
+    multiMinSources: 1
+    multiMaxResults: 20
+
+# <<< 外部插件 config 覆盖 <<<

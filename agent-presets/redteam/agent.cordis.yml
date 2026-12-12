@@ -124,8 +124,24 @@
     bootstrapMaxTokens: 8192
     instructionHint: true
 
-- id: redteam-tools
-  name: taotie-purge/redteam/tools
+# ── 红队工具面（taotie-purge 2.6.x 才有）───────────────────────────────────
+# 2.7.0 把整个演练台删了（release-notes「移除红队演练台」）：lib/redteam/ 20 个
+# 模块、presets/redteam/、skills/redteam/ 一起下线，package.json 的 exports 也从
+# ./redteam、./redteam/store、./redteam/ui、./redteam/tools 缩到只剩 . / ./client
+# / ./taotie / ./package.json / ./presets-plugin。
+#
+# 所以这一行在本仓库默认的 2.7.0 上加载会报
+#   ERR_PACKAGE_PATH_NOT_EXPORTED: Package subpath './redteam/tools' is not defined
+# 并让整个预设挂掉。留着它只对「把 vendor 换回 2.6.1」这一条路有意义：
+# 真回退到 2.6.x 时把下面两行取消注释即可。
+#
+# 当前状态下这个预设有用的部分是：persona（红队指挥人设）、anchor-gate（首轮限
+# 输出）、原生工具行、以及 $DSH_HOME/redteam/skills 下的 23 个红队技能。人设里
+# 点名的一大批 redteam_* 工具（preflight / agent_slot / score_list / asset_query /
+# engagement_open …）都由那一行提供，缺了就没有，指挥端会调不到。
+#
+# - id: redteam-tools
+#   name: taotie-purge/redteam/tools
 
 - id: agent-instructions
   name: '@deepseek-ai/dsh-agent-instructions'
