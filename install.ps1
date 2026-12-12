@@ -131,7 +131,17 @@ if (-not $DshVersion -and $env:DSH_HOST_ROOT) {
 }
 
 if (-not $DshVersion) {
-    $proc = Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue | Select-Object -First 1
+    # 进程枚举偶尔会拿不到 Path（权限或瞬时失败），实测同一台机器上重跑五次能偶发一次失败。
+    # 所以取两次：先按名字精确找，找不到再按路径模糊扫一遍；两次都没有才认为真没装。
+    $proc = $null
+    foreach ($attempt in 1, 2) {
+        $proc = Get-Process -Name 'DeepSeek Harness' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path } | Select-Object -First 1
+        if ($proc) { break }
+        $proc = Get-Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -like '*DeepSeek*' } | Select-Object -First 1
+        if ($proc) { break }
+    }
     if ($proc -and $proc.Path) {
         # <安装根>\DeepSeek Harness.exe  ->  <安装根>\resources\app\dsh\desktop-runtime.json
         $root = Split-Path -Parent $proc.Path

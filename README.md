@@ -57,6 +57,8 @@ pwsh -NoProfile -File .\install.ps1
 
 `-DshVersion` 在两种情况下必须给：这台机器没装 DSH Desktop（脚本探不到内核），或者新机器上 Desktop 还没启动过一次（`profiles/desktop/package.json` 不存在）。不加 `-NonInteractive` 时脚本会停下来问你要版本号。
 
+脚本自己会走四路探测：`-DshVersion` 参数 → `$env:DSH_HOST_ROOT` → 正在运行的 DeepSeek Harness 进程路径 → 已装 profile 里 `@deepseek-ai/dsh-subagent-codex` 的版本。装了 Desktop 的机器通常靠第三路就能探到，不用手动给。
+
 脚本做六件事：探测环境 → 备份将被覆盖的文件（`*.bak-<时间戳>`）→ 渲染模板 → 铺技能与预设 → `pnpm install` → 铺饕餮自带技能 + 技能降噪 + 验收。验收不过会告诉你哪一项，并以非零码退出。
 
 仓库带 `profile/pnpm-lock.yaml`，所以 `pnpm install` 走冻结模式：依赖树固定，装的饕餮就是 `vendor/` 里那个 tarball（sha512 在 lock 里校验）。lock 缺失或不完整时才回退到不冻结的 `pnpm install`。
