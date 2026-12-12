@@ -48,6 +48,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# 控制台输出编码。中文 Windows 的 cmd / 旧 conhost 默认 OEM 代码页（936），
+# PowerShell 往管道和重定向里写时按 $OutputEncoding 出手，两边对不上就是满屏 '?'。
+# 只改本进程的流编码，不动系统设置，也不影响 PowerShell 7 已经默认 UTF-8 的情形。
+try {
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+    $OutputEncoding = [Console]::OutputEncoding
+} catch { }
+
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $Fail = 0
@@ -56,6 +65,17 @@ function Write-Step($n, $msg) { Write-Host "`n[$n] $msg" -ForegroundColor Cyan }
 function Write-Ok($msg) { Write-Host "    OK  $msg" -ForegroundColor Green }
 function Write-Warn2($msg) { Write-Host "    !!  $msg" -ForegroundColor Yellow }
 function Write-Bad($msg) { Write-Host "    XX  $msg" -ForegroundColor Red; $script:Fail++ }
+
+# 读文本一律走这里。Get-Content -Raw 的默认编码在 pwsh 7 是 UTF-8、在 powershell.exe 5.1
+# 是系统 ANSI；5.1 按 GBK 去解 UTF-8 中文时字节错位，会把 0x0A 当成双字节的后半吃掉，
+# 多行粘成一行，正则 ^- id: 直接匹配不到（实测条目数从 21 掉到 16，看着像模板坏了）。
+#
+# 定义必须放在这里（第 1 步之前），不能挪到「渲染模板」那节：第 1 步探测内核版本时
+# 就要用它读 desktop-runtime.json。放下面的话 PowerShell 顺序执行到那一步时函数还
+# 不存在，四处调用全被各自的 try/catch 吞掉，表现就是「探测不到版本」——哪怕
+# $env:DSH_HOST_ROOT 指得完全正确、-DshVersion 本来也能省掉。
+function ReadUtf8($p) { return [IO.File]::ReadAllText($p, [Text.Encoding]::UTF8) }
+
 
 function Backup-IfExists($path) {
     if (Test-Path -LiteralPath $path) {
@@ -218,11 +238,6 @@ foreach ($k in $personal.Keys) {
 # ────────────────────────────────────────────────────────────
 Write-Step 3 '渲染模板'
 
-# 读文本一律走这里。Get-Content -Raw 的默认编码在 pwsh 7 是 UTF-8、在 powershell.exe 5.1
-# 是系统 ANSI；5.1 按 GBK 去解 UTF-8 中文时字节错位，会把 0x0A 当成双字节的后半吃掉，
-# 多行粘成一行，正则 ^- id: 直接匹配不到（实测条目数从 21 掉到 16，看着像模板坏了）。
-function ReadUtf8($p) { return [IO.File]::ReadAllText($p, [Text.Encoding]::UTF8) }
-
 function Render($src, $dst) {
     # 模板是 UTF-8。别指望 Get-Content -Raw 的默认编码：pwsh 7 默认 UTF-8，
     # powershell.exe 5.1 却按系统 ANSI（中文机 = GBK）解码，中文先变乱码再写回去。
@@ -267,6 +282,11 @@ if ((Test-Path -LiteralPath $lockSrc) -and (Get-Item -LiteralPath $lockSrc).Leng
     Copy-Item -LiteralPath $lockSrc -Destination $lockDst -Force
     Write-Ok "pnpm-lock.yaml（$([math]::Round((Get-Item -LiteralPath $lockDst).Length / 1KB)) KB）"
     $hasLock = $true
+    # lock 把 @deepseek-ai/dsh-subagent-* 的版本钉死了，先记下来：pnpm 报 OUTDATED 时能说清
+    # 是 lock 生成时的内核版本和这台机器不一致，而不是仓库坏了
+    $lockDshVersion = '未知'
+    $lm = [regex]::Match((ReadUtf8 $lockDst), "'@deepseek-ai/dsh-subagent-codex':\s+specifier:\s+(\S+)")
+    if ($lm.Success) { $lockDshVersion = $lm.Groups[1].Value }
 } else {
     Write-Warn2 '仓库没有可用的 profile/pnpm-lock.yaml，改为 pnpm install（不冻结）'
     $hasLock = $false
@@ -366,7 +386,17 @@ if ($SkipInstall) {
         try {
             if ($hasLock) {
                 & pnpm install --frozen-lockfile 2>&1 | Tee-Object -Variable pnpmOut | Out-Host
-                if ($LASTEXITCODE -ne 0) { Write-Bad "pnpm install --frozen-lockfile 失败（exit $LASTEXITCODE）" }
+                # lock 里 @deepseek-ai/dsh-subagent-* 的 specifier 固定成生成 lock 那台机器的
+                # 内核版本（0.2.2-rc.5）。新机器的 DSH 一旦是别的版本，package.json 渲染出来
+                # 的 DSH_VERSION 就对不上，pnpm 报 ERR_PNPM_OUTDATED_LOCKFILE。这不是装坏了，
+                # 是 lock 只对得上同版本内核；退化成不冻结重解析一遍，装出来的东西一样。
+                if ($LASTEXITCODE -ne 0 -and (($pnpmOut -join "`n") -match 'ERR_PNPM_OUTDATED_LOCKFILE')) {
+                    Write-Warn2 "lock 里的内核版本 $lockDshVersion 与这台机器的 $DshVersion 不一致，改为 pnpm install 重解析"
+                    & pnpm install 2>&1 | Tee-Object -Variable pnpmOut | Out-Host
+                    if ($LASTEXITCODE -ne 0) { Write-Bad "pnpm install 失败（exit $LASTEXITCODE）" }
+                    else { Write-Ok "pnpm install 完成（lock 已按 $DshVersion 重写）" }
+                }
+                elseif ($LASTEXITCODE -ne 0) { Write-Bad "pnpm install --frozen-lockfile 失败（exit $LASTEXITCODE）" }
                 else { Write-Ok 'pnpm install --frozen-lockfile 完成' }
             } else {
                 & pnpm install 2>&1 | Tee-Object -Variable pnpmOut | Out-Host
